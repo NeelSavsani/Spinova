@@ -139,3 +139,29 @@ WheelPegState resolveWheelPegState(int index, {required bool isEvenPhase}) {
   final bool isState1 = isEvenPhase ? index.isEven : index.isOdd;
   return isState1 ? WheelPegState.state1 : WheelPegState.state2;
 }
+
+/// Selects a segment index proportional to non-negative [weights], falling back
+/// to uniform selection if all weights are `0`.
+int pickWeightedSegmentIndex(List<int> weights, math.Random random) {
+  if (weights.isEmpty) {
+    throw ArgumentError.value(weights, 'weights', 'Must not be empty');
+  }
+  int totalWeight = 0;
+  for (final int w in weights) {
+    if (w > 0) {
+      totalWeight += w;
+    }
+  }
+  if (totalWeight <= 0) {
+    return random.nextInt(weights.length);
+  }
+  int roll = random.nextInt(totalWeight);
+  for (int i = 0; i < weights.length; i++) {
+    final int w = weights[i] > 0 ? weights[i] : 0;
+    if (roll < w) {
+      return i;
+    }
+    roll -= w;
+  }
+  return weights.length - 1;
+}

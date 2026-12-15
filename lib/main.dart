@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'models/wheel_segment.dart';
 import 'pages/admin_settings_page.dart';
+import 'pages/winning_chances_page.dart';
 import 'services/wheel_sound_player.dart';
 import 'widgets/spinning_wheel.dart';
 
@@ -43,6 +44,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
   final SpinningWheelController _wheelController = SpinningWheelController();
   final WheelSoundPlayer _soundPlayer = WheelSoundPlayer();
   List<WheelSegment> _segments = List<WheelSegment>.of(defaultWheelSegments);
+  List<int> _rewardSpins = List<int>.filled(defaultWheelSegments.length, 10);
   WheelSegment? _lastResult;
   bool _isSpinning = false;
   bool _soundEnabled = true;
@@ -84,7 +86,28 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     if (updated != null && mounted) {
       setState(() {
         _segments = updated;
+        if (_rewardSpins.length != updated.length) {
+          _rewardSpins = List<int>.filled(updated.length, 10);
+        }
         _lastResult = null;
+      });
+    }
+  }
+
+  Future<void> _openWinningChances() async {
+    if (_isSpinning) return;
+    final List<int>? updatedSpins =
+        await Navigator.of(context).push<List<int>>(
+      MaterialPageRoute<List<int>>(
+        builder: (_) => WinningChancesPage(
+          segments: _segments,
+          initialRewardSpins: _rewardSpins,
+        ),
+      ),
+    );
+    if (updatedSpins != null && mounted) {
+      setState(() {
+        _rewardSpins = updatedSpins;
       });
     }
   }
@@ -96,6 +119,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
         segmentCount: _segments.length,
         isSpinning: _isSpinning,
         onOpenAdminSettings: _openAdminSettings,
+        onOpenWinningChances: _openWinningChances,
       ),
       body: Container(
         decoration: const BoxDecoration(
@@ -151,6 +175,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                           const SizedBox(height: 20),
                           SpinningWheel(
                             segments: _segments,
+                            segmentWeights: _rewardSpins,
                             controller: _wheelController,
                             soundPlayer: _soundPlayer,
                             size: wheelSize,
@@ -312,11 +337,13 @@ class _HomeDrawer extends StatelessWidget {
     required this.segmentCount,
     required this.isSpinning,
     required this.onOpenAdminSettings,
+    required this.onOpenWinningChances,
   });
 
   final int segmentCount;
   final bool isSpinning;
   final VoidCallback onOpenAdminSettings;
+  final VoidCallback onOpenWinningChances;
 
   @override
   Widget build(BuildContext context) {
@@ -382,6 +409,20 @@ class _HomeDrawer extends StatelessWidget {
               onTap: () {
                 Navigator.of(context).pop();
                 onOpenAdminSettings();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.bar_chart_rounded),
+              title: const Text('Winning chances'),
+              subtitle: Text(
+                isSpinning
+                    ? 'Wait for current spin to finish'
+                    : 'Configure total & per-reward spins',
+              ),
+              enabled: !isSpinning,
+              onTap: () {
+                Navigator.of(context).pop();
+                onOpenWinningChances();
               },
             ),
           ],

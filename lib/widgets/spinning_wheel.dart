@@ -43,6 +43,7 @@ class SpinningWheel extends StatefulWidget {
   const SpinningWheel({
     super.key,
     required this.segments,
+    this.segmentWeights,
     this.controller,
     this.soundPlayer,
     this.onSpinStart,
@@ -55,6 +56,9 @@ class SpinningWheel extends StatefulWidget {
 
   /// Ordered segments drawn clockwise starting at 12 o'clock.
   final List<WheelSegment> segments;
+
+  /// Optional per-segment spin weights matching [segments.length].
+  final List<int>? segmentWeights;
 
   /// Optional controller to trigger spins programmatically.
   final SpinningWheelController? controller;
@@ -231,8 +235,13 @@ class _SpinningWheelState extends State<SpinningWheel>
 
     _lastPegIndex = computePegCrossingIndex(_currentAngle, segmentCount);
 
-    // Pick a target slice and an interior offset (avoiding slice borders).
-    final int targetIndex = _random.nextInt(segmentCount);
+    // Pick a target slice (using configured weights when provided) and an
+    // interior offset (avoiding slice borders).
+    final List<int>? weights = widget.segmentWeights;
+    final int targetIndex =
+        (weights != null && weights.length == segmentCount)
+            ? pickWeightedSegmentIndex(weights, _random)
+            : _random.nextInt(segmentCount);
     final double jitter = (_random.nextDouble() * 2 - 1) * (sliceAngle * 0.34);
 
     // Angle in [0, 2*pi) that places `targetIndex` + jitter under top pointer.

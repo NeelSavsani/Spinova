@@ -102,6 +102,18 @@ void main() {
     });
   });
 
+  group('pickWeightedSegmentIndex', () {
+    test('picks strictly from segments with positive spin allocations', () {
+      final math.Random random = math.Random(42);
+      final List<int> weights = [0, 0, 5, 0, 15, 0];
+      final Set<int> picked = <int>{};
+      for (int i = 0; i < 40; i++) {
+        picked.add(pickWeightedSegmentIndex(weights, random));
+      }
+      expect(picked, equals(<int>{2, 4}));
+    });
+  });
+
   group('WavSynthesizer', () {
     test('generates valid RIFF/WAVE buffers for tick, win, and miss', () {
       for (final Uint8List wav in [
@@ -224,7 +236,7 @@ void main() {
         await tester.pump();
 
         // Save changes and return to home screen
-        await tester.tap(find.text('Save'));
+        await tester.tap(find.text('Save Wheel Settings'));
         await tester.pumpAndSettle();
 
         final SpinningWheel updatedWheel =
@@ -232,6 +244,69 @@ void main() {
         expect(updatedWheel.segments.length, 7);
         expect(updatedWheel.segments.last.label, 'Free Coffee');
         expect(find.text('Tap SPIN across 7 rewards'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'opens Winning chances from sidebar, validates 0..999 & sum == total',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(const SpinovaApp());
+
+        // Open sidebar drawer and tap Winning chances
+        await tester.tap(find.byIcon(Icons.menu_rounded));
+        await tester.pumpAndSettle();
+        expect(find.text('Winning chances'), findsOneWidget);
+
+        await tester.tap(find.text('Winning chances'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Total spins'), findsOneWidget);
+
+        final Finder totalFieldFinder =
+            find.byKey(const ValueKey<String>('total_spins_field'));
+        final TextField totalTextField = tester.widget<TextField>(
+          find.descendant(
+            of: totalFieldFinder,
+            matching: find.byType(TextField),
+          ),
+        );
+        expect(totalTextField.textAlign, TextAlign.right);
+
+        // Values > 999 and non-digits are rejected by input formatters
+        await tester.enterText(totalFieldFinder, '1000');
+        await tester.pump();
+        expect(totalTextField.controller?.text, isNot('1000'));
+
+        // Set valid total spins = 100
+        await tester.enterText(totalFieldFinder, '100');
+        await tester.pump();
+
+        // Attempting to save while sum (60) != totalSpins (100) stays on page
+        await tester.tap(find.text('Save'));
+        await tester.pump();
+        expect(
+          find.text('Sum of reward spins (60) must equal total spins (100).'),
+          findsOneWidget,
+        );
+        expect(find.text('Winning chances'), findsOneWidget);
+
+        // Distribute evenly across the 6 rewards -> 17,17,17,17,16,16 (= 100)
+        await tester.tap(find.text('Distribute evenly'));
+        await tester.pump();
+        expect(
+          find.text('Balanced: 100 / 100 spins allocated'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        final SpinningWheel wheelAfterSave =
+            tester.widget<SpinningWheel>(find.byType(SpinningWheel));
+        expect(
+          wheelAfterSave.segmentWeights,
+          equals(<int>[17, 17, 17, 17, 16, 16]),
+        );
       },
     );
   });
