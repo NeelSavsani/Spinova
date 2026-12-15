@@ -21,6 +21,44 @@ class WheelSegment {
 
   /// Whether landing on this slice counts as a winning reward.
   final bool isWin;
+
+  /// Returns a copy of this segment with the specified fields replaced.
+  WheelSegment copyWith({
+    String? label,
+    Color? color,
+    Color? textColor,
+    bool? isWin,
+  }) {
+    return WheelSegment(
+      label: label ?? this.label,
+      color: color ?? this.color,
+      textColor: textColor ?? this.textColor,
+      isWin: isWin ?? this.isWin,
+    );
+  }
+}
+
+/// Curated palette of high-contrast slice colors selectable in Admin Settings.
+const List<Color> wheelPaletteColors = [
+  Color(0xFF4F46E5),
+  Color(0xFF0EA5E9),
+  Color(0xFF10B981),
+  Color(0xFFF59E0B),
+  Color(0xFFEC4899),
+  Color(0xFF334155),
+  Color(0xFFEF4444),
+  Color(0xFF8B5CF6),
+  Color(0xFF14B8A6),
+  Color(0xFFF97316),
+  Color(0xFF84CC16),
+  Color(0xFFE11D48),
+];
+
+/// Returns a legible foreground color (`white` or dark indigo) for [background].
+Color contrastTextColorFor(Color background) {
+  return background.computeLuminance() > 0.42
+      ? const Color(0xFF1E1B4B)
+      : Colors.white;
 }
 
 /// Default 6-slice configuration for the Spinova wheel.
@@ -83,4 +121,21 @@ int computePegCrossingIndex(double rotationRadians, int segmentCount) {
   }
   final double sliceAngle = (2 * math.pi) / segmentCount;
   return ((rotationRadians + sliceAngle / 2) / sliceAngle).floor();
+}
+
+/// Visual state of a circumference rim circle on the spinning wheel.
+enum WheelPegState {
+  /// Gold light fill (`#FDD673`) with a matching gold light drop shadow.
+  state1,
+
+  /// Gold dark fill (`#875401`) with no drop shadow.
+  state2,
+}
+
+/// Resolves the visual state for circumference circle [index] at the current
+/// 1-second phase ([isEvenPhase] is `true` at `t = 0, 2, 4...` and `false` at
+/// `t = 1, 3, 5...`).
+WheelPegState resolveWheelPegState(int index, {required bool isEvenPhase}) {
+  final bool isState1 = isEvenPhase ? index.isEven : index.isOdd;
+  return isState1 ? WheelPegState.state1 : WheelPegState.state2;
 }

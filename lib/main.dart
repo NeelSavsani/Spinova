@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'models/wheel_segment.dart';
+import 'pages/admin_settings_page.dart';
 import 'services/wheel_sound_player.dart';
 import 'widgets/spinning_wheel.dart';
 
@@ -41,6 +42,7 @@ class SpinWheelPage extends StatefulWidget {
 class _SpinWheelPageState extends State<SpinWheelPage> {
   final SpinningWheelController _wheelController = SpinningWheelController();
   final WheelSoundPlayer _soundPlayer = WheelSoundPlayer();
+  List<WheelSegment> _segments = List<WheelSegment>.of(defaultWheelSegments);
   WheelSegment? _lastResult;
   bool _isSpinning = false;
   bool _soundEnabled = true;
@@ -71,9 +73,30 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     });
   }
 
+  Future<void> _openAdminSettings() async {
+    if (_isSpinning) return;
+    final List<WheelSegment>? updated =
+        await Navigator.of(context).push<List<WheelSegment>>(
+      MaterialPageRoute<List<WheelSegment>>(
+        builder: (_) => AdminSettingsPage(initialSegments: _segments),
+      ),
+    );
+    if (updated != null && mounted) {
+      setState(() {
+        _segments = updated;
+        _lastResult = null;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      drawer: _HomeDrawer(
+        segmentCount: _segments.length,
+        isSpinning: _isSpinning,
+        onOpenAdminSettings: _openAdminSettings,
+      ),
       body: Container(
         decoration: const BoxDecoration(
           gradient: RadialGradient(
@@ -118,7 +141,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Tap SPIN to try your luck for up to 50% off',
+                            'Tap SPIN across ${_segments.length} rewards',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 14,
@@ -127,7 +150,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                           ),
                           const SizedBox(height: 20),
                           SpinningWheel(
-                            segments: defaultWheelSegments,
+                            segments: _segments,
                             controller: _wheelController,
                             soundPlayer: _soundPlayer,
                             size: wheelSize,
@@ -163,7 +186,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                             icon: Icon(
                               _isSpinning
                                   ? Icons.hourglass_top_rounded
-                                  : null,
+                                  : Icons.card_giftcard_rounded,
                             ),
                             label: Text(
                               _isSpinning ? 'SPINNING...' : 'SPIN THE WHEEL',
@@ -174,6 +197,21 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                     ),
                   );
                 },
+              ),
+              Positioned(
+                top: 8,
+                left: 12,
+                child: Builder(
+                  builder: (scaffoldContext) => IconButton(
+                    tooltip: 'Open menu',
+                    onPressed: () => Scaffold.of(scaffoldContext).openDrawer(),
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: 0.08),
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.menu_rounded),
+                  ),
+                ),
               ),
               Positioned(
                 top: 8,
@@ -261,6 +299,90 @@ class _ResultBanner extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeDrawer extends StatelessWidget {
+  const _HomeDrawer({
+    required this.segmentCount,
+    required this.isSpinning,
+    required this.onOpenAdminSettings,
+  });
+
+  final int segmentCount;
+  final bool isSpinning;
+  final VoidCallback onOpenAdminSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    return Drawer(
+      backgroundColor: const Color(0xFF0F172A),
+      child: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF312E81), Color(0xFF1E1B4B)],
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.casino_rounded,
+                    color: Color(0xFFFACC15),
+                    size: 36,
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Spinova',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '$segmentCount active wheel pieces',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.72),
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.play_circle_outline_rounded),
+              title: const Text('Spin Wheel'),
+              selected: true,
+              onTap: () => Navigator.of(context).pop(),
+            ),
+            ListTile(
+              leading: const Icon(Icons.admin_panel_settings_rounded),
+              title: const Text('Admin Settings'),
+              subtitle: Text(
+                isSpinning
+                    ? 'Wait for current spin to finish'
+                    : 'Configure rewards, pieces & colors',
+              ),
+              enabled: !isSpinning,
+              onTap: () {
+                Navigator.of(context).pop();
+                onOpenAdminSettings();
+              },
             ),
           ],
         ),

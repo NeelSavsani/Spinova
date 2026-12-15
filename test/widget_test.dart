@@ -88,6 +88,20 @@ void main() {
     });
   });
 
+  group('resolveWheelPegState', () {
+    test('alternates circumference circles between state1 and state2 every second', () {
+      // t = 0 (even phase): c1 (index 0) -> state1, c2 (index 1) -> state2
+      expect(resolveWheelPegState(0, isEvenPhase: true), WheelPegState.state1);
+      expect(resolveWheelPegState(1, isEvenPhase: true), WheelPegState.state2);
+      expect(resolveWheelPegState(2, isEvenPhase: true), WheelPegState.state1);
+
+      // t = 1 (odd phase): c1 (index 0) -> state2, c2 (index 1) -> state1
+      expect(resolveWheelPegState(0, isEvenPhase: false), WheelPegState.state2);
+      expect(resolveWheelPegState(1, isEvenPhase: false), WheelPegState.state1);
+      expect(resolveWheelPegState(2, isEvenPhase: false), WheelPegState.state2);
+    });
+  });
+
   group('WavSynthesizer', () {
     test('generates valid RIFF/WAVE buffers for tick, win, and miss', () {
       for (final Uint8List wav in [
@@ -137,6 +151,10 @@ void main() {
       expect(soundPlayer.pegTickCount, pegHitCallbacks);
       expect(soundPlayer.resultCalls.length, 1);
 
+      // Advance 1-second blink timer multiple ticks and confirm clean disposal.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+
       controller.dispose();
     });
   });
@@ -174,5 +192,47 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets(
+      'opens Admin Settings from sidebar and updates wheel rewards and pieces',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(const SpinovaApp());
+
+        // Open sidebar drawer from home screen
+        await tester.tap(find.byIcon(Icons.menu_rounded));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Admin Settings'), findsOneWidget);
+
+        // Navigate to Admin Settings
+        await tester.tap(find.text('Admin Settings'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pieces & Rewards: 6'), findsOneWidget);
+
+        // Increase pieces/rewards from 6 to 7
+        await tester.tap(find.byIcon(Icons.add_rounded));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pieces & Rewards: 7'), findsOneWidget);
+
+        // Edit the newly added 7th reward label
+        final Finder rewardFields = find.byType(TextFormField);
+        expect(rewardFields, findsNWidgets(7));
+        await tester.ensureVisible(rewardFields.last);
+        await tester.enterText(rewardFields.last, 'Free Coffee');
+        await tester.pump();
+
+        // Save changes and return to home screen
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        final SpinningWheel updatedWheel =
+            tester.widget<SpinningWheel>(find.byType(SpinningWheel));
+        expect(updatedWheel.segments.length, 7);
+        expect(updatedWheel.segments.last.label, 'Free Coffee');
+        expect(find.text('Tap SPIN across 7 rewards'), findsOneWidget);
+      },
+    );
   });
 }

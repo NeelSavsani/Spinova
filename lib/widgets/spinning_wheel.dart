@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../models/wheel_segment.dart';
@@ -93,6 +95,8 @@ class _SpinningWheelState extends State<SpinningWheel>
 
   double _currentAngle = 0;
   int _lastPegIndex = 0;
+  bool _isPegPhaseEven = true;
+  Timer? _pegBlinkTimer;
 
   @override
   void initState() {
@@ -174,6 +178,13 @@ class _SpinningWheelState extends State<SpinningWheel>
     });
 
     widget.controller?._attach(_startSpin);
+
+    _pegBlinkTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!mounted) return;
+      setState(() {
+        _isPegPhaseEven = !_isPegPhaseEven;
+      });
+    });
   }
 
   void _onPegCrossedNeedle() {
@@ -193,10 +204,16 @@ class _SpinningWheelState extends State<SpinningWheel>
     if (oldWidget.spinDuration != widget.spinDuration) {
       _animationController.duration = widget.spinDuration;
     }
+    if (!listEquals(oldWidget.segments, widget.segments)) {
+      _lastPegIndex = widget.segments.isEmpty
+          ? 0
+          : computePegCrossingIndex(_currentAngle, widget.segments.length);
+    }
   }
 
   @override
   void dispose() {
+    _pegBlinkTimer?.cancel();
     widget.controller?._detach(_startSpin);
     _needleController.dispose();
     _animationController.dispose();
@@ -286,7 +303,10 @@ class _SpinningWheelState extends State<SpinningWheel>
                 angle: _currentAngle,
                 child: CustomPaint(
                   size: Size.square(wheelSize),
-                  painter: _WheelPainter(segments: widget.segments),
+                  painter: _WheelPainter(
+                    segments: widget.segments,
+                    isPegPhaseEven: _isPegPhaseEven,
+                  ),
                 ),
               ),
             ),
@@ -367,9 +387,13 @@ class _SpinningWheelState extends State<SpinningWheel>
 }
 
 class _WheelPainter extends CustomPainter {
-  _WheelPainter({required this.segments});
+  _WheelPainter({
+    required this.segments,
+    required this.isPegPhaseEven,
+  });
 
   final List<WheelSegment> segments;
+  final bool isPegPhaseEven;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -437,11 +461,22 @@ class _WheelPainter extends CustomPainter {
       ..strokeWidth = 3;
     canvas.drawCircle(center, sliceRadius, innerRimStroke);
 
-    // Rim pegs on every slice boundary
+    // Rim pegs on every slice boundary, alternating state1 (goldLight + glow)
+    // and state2 (goldDark, no drop shadow) every second.
+    const Color goldLight = Color(0xFFFDD673);
+    const Color goldDark = Color(0xFF875401);
+    const BoxShadow goldLightShadow = BoxShadow(
+      color: goldLight,
+      offset: Offset.zero,
+      blurRadius: 10,
+      spreadRadius: 3,
+    );
+
     final double pegRadius = rimWidth * 0.28;
     final double pegRingRadius = sliceRadius + rimWidth * 0.5;
-    final Paint pegPaint = Paint()..color = const Color(0xFFFDE047);
-    final Paint pegShadow = Paint()..color = Colors.black.withValues(alpha: 0.35);
+    final Paint goldLightPaint = Paint()..color = goldLight;
+    final Paint goldDarkPaint = Paint()..color = goldDark;
+    final Paint goldLightGlowPaint = goldLightShadow.toPaint();
 
     for (int i = 0; i < segments.length; i++) {
       final double borderAngle = baseStartAngle + i * sliceAngle;
@@ -449,18 +484,32 @@ class _WheelPainter extends CustomPainter {
         center.dx + pegRingRadius * math.cos(borderAngle),
         center.dy + pegRingRadius * math.sin(borderAngle),
       );
-      canvas.drawCircle(pegPos.translate(0, 1), pegRadius, pegShadow);
-      canvas.drawCircle(pegPos, pegRadius, pegPaint);
+      final WheelPegState pegState =
+          resolveWheelPegState(i, isEvenPhase: isPegPhaseEven);
+      if (pegState == WheelPegState.state1) {
+        canvas.drawCircle(
+          pegPos,
+          pegRadius + goldLightShadow.spreadRadius,
+          goldLightGlowPaint,
+        );
+        canvas.drawCircle(pegPos, pegRadius, goldLightPaint);
+      } else {
+        canvas.drawCircle(pegPos, pegRadius, goldDarkPaint);
+      }
     }
 
     // Draw centered text inside each slice (upright when at 12 o'clock)
+    final double countScale = (6 / math.max(6, segments.length)).clamp(0.55, 1.0);
     for (int i = 0; i < segments.length; i++) {
       final WheelSegment segment = segments[i];
       final double midAngle = baseStartAngle + (i + 0.5) * sliceAngle;
       final bool isLongLabel = segment.label.length > 10;
       final double textDistance = sliceRadius * (isLongLabel ? 0.65 : 0.62);
-      final double fontSize = sliceRadius * (isLongLabel ? 0.092 : 0.135);
-      final double maxTextWidth = textDistance * 0.82;
+      final double fontSize =
+          sliceRadius * (isLongLabel ? 0.092 : 0.135) * countScale;
+      final double chordWidth =
+          2 * textDistance * math.sin(math.pi / segments.length);
+      final double maxTextWidth = math.min(textDistance * 0.9, chordWidth * 0.82);
 
       final TextPainter textPainter = TextPainter(
         text: TextSpan(
@@ -476,6 +525,7 @@ class _WheelPainter extends CustomPainter {
         textAlign: TextAlign.center,
         textDirection: TextDirection.ltr,
         maxLines: isLongLabel ? 3 : 2,
+        ellipsis: '…',
       )..layout(maxWidth: maxTextWidth);
 
       canvas.save();
@@ -495,7 +545,52 @@ class _WheelPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _WheelPainter oldDelegate) {
-    return oldDelegate.segments != segments;
+    return !listEquals(oldDelegate.segments, segments) ||
+        oldDelegate.isPegPhaseEven != isPegPhaseEven;
+  }
+}
+
+/// Static miniature preview of the wheel used in Admin Settings.
+class WheelPreview extends StatelessWidget {
+  const WheelPreview({
+    super.key,
+    required this.segments,
+    this.size = 140,
+  });
+
+  final List<WheelSegment> segments;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final double hubSize = size * 0.24;
+    return SizedBox.square(
+      dimension: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CustomPaint(
+            size: Size.square(size),
+            painter: _WheelPainter(
+              segments: segments,
+              isPegPhaseEven: true,
+            ),
+          ),
+          Container(
+            width: hubSize,
+            height: hubSize,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xFFE2E8F0),
+              border: Border.all(
+                color: const Color(0xFF0F172A),
+                width: size * 0.018,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
