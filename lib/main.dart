@@ -57,6 +57,8 @@ class SpinWheelPage extends StatefulWidget {
   State<SpinWheelPage> createState() => _SpinWheelPageState();
 }
 
+enum _HomeSection { spinWheel, adminSettings, winningChances }
+
 class _SpinWheelPageState extends State<SpinWheelPage> {
   static const Duration _qrRegenDelay = Duration(seconds: 10);
 
@@ -75,6 +77,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
   WheelSegment? _lastResult;
   bool _isSpinning = false;
   bool _soundEnabled = true;
+  _HomeSection _currentSection = _HomeSection.spinWheel;
 
   QrSession? _qrSession;
   bool _qrLoading = true;
@@ -232,53 +235,63 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     }
   }
 
-  Future<void> _openAdminSettings() async {
-    if (_isSpinning) return;
-    final List<WheelSegment>? updated =
-        await Navigator.of(context).push<List<WheelSegment>>(
-      MaterialPageRoute<List<WheelSegment>>(
-        builder: (_) => AdminSettingsPage(initialSegments: _segments),
-      ),
-    );
-    if (updated != null && mounted) {
-      setState(() {
-        _segments = updated;
-        if (_rewardSpins.length != updated.length) {
-          _rewardSpins = List<int>.filled(updated.length, 10);
-        }
-        _lastResult = null;
-      });
-    }
+  void _selectSection(_HomeSection section) {
+    if (_isSpinning && section != _HomeSection.spinWheel) return;
+    setState(() {
+      _currentSection = section;
+    });
   }
 
-  Future<void> _openWinningChances() async {
-    if (_isSpinning) return;
-    final List<int>? updatedSpins =
-        await Navigator.of(context).push<List<int>>(
-      MaterialPageRoute<List<int>>(
-        builder: (_) => WinningChancesPage(
-          segments: _segments,
-          initialRewardSpins: _rewardSpins,
-        ),
-      ),
+  void _handleAdminSave(List<WheelSegment> updated) {
+    setState(() {
+      _segments = updated;
+      if (_rewardSpins.length != updated.length) {
+        _rewardSpins = List<int>.filled(updated.length, 10);
+      }
+      _lastResult = null;
+      _currentSection = _HomeSection.spinWheel;
+    });
+  }
+
+  void _handleWinningChancesSave(List<int> updatedSpins) {
+    setState(() {
+      _rewardSpins = updatedSpins;
+      _currentSection = _HomeSection.spinWheel;
+    });
+  }
+
+  Widget _buildDrawer() {
+    return _HomeDrawer(
+      currentSection: _currentSection,
+      segmentCount: _segments.length,
+      isSpinning: _isSpinning,
+      onSelectSection: _selectSection,
     );
-    if (updatedSpins != null && mounted) {
-      setState(() {
-        _rewardSpins = updatedSpins;
-      });
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      drawer: _HomeDrawer(
-        segmentCount: _segments.length,
-        isSpinning: _isSpinning,
-        onOpenAdminSettings: _openAdminSettings,
-        onOpenWinningChances: _openWinningChances,
-      ),
-      body: Container(
+    final Widget page;
+    switch (_currentSection) {
+      case _HomeSection.adminSettings:
+        page = AdminSettingsPage(
+          key: ValueKey<int>(_segments.hashCode),
+          initialSegments: _segments,
+          drawer: _buildDrawer(),
+          onSave: _handleAdminSave,
+        );
+      case _HomeSection.winningChances:
+        page = WinningChancesPage(
+          key: ValueKey<int>(Object.hash(_segments.length, _rewardSpins.hashCode)),
+          segments: _segments,
+          initialRewardSpins: _rewardSpins,
+          drawer: _buildDrawer(),
+          onSave: _handleWinningChancesSave,
+        );
+      case _HomeSection.spinWheel:
+        page = Scaffold(
+          drawer: _buildDrawer(),
+          body: Container(
         decoration: const BoxDecoration(
           gradient: RadialGradient(
             center: Alignment(0, -0.15),
@@ -398,6 +411,19 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
           ),
         ),
       ),
+    );
+    }
+
+    return PopScope(
+      canPop: _currentSection == _HomeSection.spinWheel,
+      onPopInvokedWithResult: (bool didPop, Object? _) {
+        if (!didPop && _currentSection != _HomeSection.spinWheel) {
+          setState(() {
+            _currentSection = _HomeSection.spinWheel;
+          });
+        }
+      },
+      child: page,
     );
   }
 }
@@ -585,16 +611,16 @@ class _ResultBanner extends StatelessWidget {
 
 class _HomeDrawer extends StatelessWidget {
   const _HomeDrawer({
+    required this.currentSection,
     required this.segmentCount,
     required this.isSpinning,
-    required this.onOpenAdminSettings,
-    required this.onOpenWinningChances,
+    required this.onSelectSection,
   });
 
+  final _HomeSection currentSection;
   final int segmentCount;
   final bool isSpinning;
-  final VoidCallback onOpenAdminSettings;
-  final VoidCallback onOpenWinningChances;
+  final ValueChanged<_HomeSection> onSelectSection;
 
   @override
   Widget build(BuildContext context) {
@@ -649,8 +675,11 @@ class _HomeDrawer extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.play_circle_outline_rounded),
               title: const Text('Spin Wheel'),
-              selected: true,
-              onTap: () => Navigator.of(context).pop(),
+              selected: currentSection == _HomeSection.spinWheel,
+              onTap: () {
+                Navigator.of(context).pop();
+                onSelectSection(_HomeSection.spinWheel);
+              },
             ),
             ListTile(
               leading: const Icon(Icons.admin_panel_settings_rounded),
@@ -660,10 +689,11 @@ class _HomeDrawer extends StatelessWidget {
                     ? 'Wait for current spin to finish'
                     : 'Configure rewards, pieces & colors',
               ),
+              selected: currentSection == _HomeSection.adminSettings,
               enabled: !isSpinning,
               onTap: () {
                 Navigator.of(context).pop();
-                onOpenAdminSettings();
+                onSelectSection(_HomeSection.adminSettings);
               },
             ),
             ListTile(
@@ -674,10 +704,11 @@ class _HomeDrawer extends StatelessWidget {
                     ? 'Wait for current spin to finish'
                     : 'Configure total & per-reward spins',
               ),
+              selected: currentSection == _HomeSection.winningChances,
               enabled: !isSpinning,
               onTap: () {
                 Navigator.of(context).pop();
-                onOpenWinningChances();
+                onSelectSection(_HomeSection.winningChances);
               },
             ),
           ],

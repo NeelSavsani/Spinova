@@ -331,6 +331,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Pieces & Rewards: 6'), findsOneWidget);
+        expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
+        expect(find.byType(BackButton), findsNothing);
 
         // Increase pieces/rewards from 6 to 7
         await tester.tap(find.byIcon(Icons.add_rounded));
@@ -359,9 +361,11 @@ void main() {
     );
 
     testWidgets(
-      'opens Winning chances from sidebar, validates 0..999 & sum == total',
+      'opens Winning chances from sidebar, shows menu button, validates 0..999 & sum == total',
       (WidgetTester tester) async {
-        await tester.pumpWidget(const SpinovaApp());
+        final _FakeQrSessionService fakeService = _FakeQrSessionService();
+        await tester.pumpWidget(SpinovaApp(qrSessionService: fakeService));
+        await tester.pump();
 
         // Open sidebar drawer and tap Winning chances
         await tester.tap(find.byIcon(Icons.menu_rounded));
@@ -372,6 +376,20 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Total spins'), findsOneWidget);
+        expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
+        expect(find.byType(BackButton), findsNothing);
+
+        // Verify menu button on Winning chances opens the sidebar drawer directly
+        await tester.tap(find.byIcon(Icons.menu_rounded));
+        await tester.pumpAndSettle();
+        expect(find.text('Spin Wheel'), findsOneWidget);
+        await tester.tap(
+          find.descendant(
+            of: find.byType(Drawer),
+            matching: find.text('Winning chances'),
+          ),
+        );
+        await tester.pumpAndSettle();
 
         final Finder totalFieldFinder =
             find.byKey(const ValueKey<String>('total_spins_field'));
@@ -405,6 +423,7 @@ void main() {
           wheelAfterSave.segmentWeights,
           equals(<int>[16, 16, 17, 17, 17, 17]),
         );
+        fakeService.dispose();
       },
     );
 

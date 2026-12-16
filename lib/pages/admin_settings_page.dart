@@ -9,10 +9,18 @@ class AdminSettingsPage extends StatefulWidget {
   const AdminSettingsPage({
     super.key,
     required this.initialSegments,
+    this.drawer,
+    this.onSave,
   });
 
   /// Current wheel segments to populate the settings form.
   final List<WheelSegment> initialSegments;
+
+  /// Optional navigation drawer shown via a menu button instead of a back button.
+  final Widget? drawer;
+
+  /// Optional callback invoked with saved segments instead of popping the route.
+  final ValueChanged<List<WheelSegment>>? onSave;
 
   @override
   State<AdminSettingsPage> createState() => _AdminSettingsPageState();
@@ -103,9 +111,13 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
 
   void _saveSettings() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    Navigator.of(context).pop<List<WheelSegment>>(
-      List<WheelSegment>.unmodifiable(_buildSegments()),
-    );
+    final List<WheelSegment> result =
+        List<WheelSegment>.unmodifiable(_buildSegments());
+    if (widget.onSave != null) {
+      widget.onSave!(result);
+    } else {
+      Navigator.of(context).pop<List<WheelSegment>>(result);
+    }
   }
 
   @override
@@ -114,9 +126,20 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
 
     return Scaffold(
       backgroundColor: const Color(0xFF0F172A),
+      drawer: widget.drawer,
       appBar: AppBar(
         backgroundColor: const Color(0xFF1E1B4B),
         foregroundColor: Colors.white,
+        automaticallyImplyLeading: widget.drawer == null,
+        leading: widget.drawer != null
+            ? Builder(
+                builder: (scaffoldContext) => IconButton(
+                  tooltip: 'Open menu',
+                  onPressed: () => Scaffold.of(scaffoldContext).openDrawer(),
+                  icon: const Icon(Icons.menu_rounded),
+                ),
+              )
+            : null,
         title: const Text(
           'Admin Settings',
           style: TextStyle(fontWeight: FontWeight.w700),

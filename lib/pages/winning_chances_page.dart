@@ -10,6 +10,8 @@ class WinningChancesPage extends StatefulWidget {
     super.key,
     required this.segments,
     required this.initialRewardSpins,
+    this.drawer,
+    this.onSave,
   });
 
   /// Active wheel segments (`2 <= segments.length <= 12`).
@@ -17,6 +19,12 @@ class WinningChancesPage extends StatefulWidget {
 
   /// Initial spin allocation per segment.
   final List<int> initialRewardSpins;
+
+  /// Optional navigation drawer shown via a menu button instead of a back button.
+  final Widget? drawer;
+
+  /// Optional callback invoked with saved spin allocations instead of popping.
+  final ValueChanged<List<int>>? onSave;
 
   @override
   State<WinningChancesPage> createState() => _WinningChancesPageState();
@@ -133,9 +141,12 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
       return;
     }
 
-    Navigator.of(context).pop<List<int>>(
-      List<int>.unmodifiable(_rewardSpins),
-    );
+    final List<int> result = List<int>.unmodifiable(_rewardSpins);
+    if (widget.onSave != null) {
+      widget.onSave!(result);
+    } else {
+      Navigator.of(context).pop<List<int>>(result);
+    }
   }
 
   String? _validateCount(String? raw) {
@@ -157,9 +168,20 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
 
     return Scaffold(
       backgroundColor: const Color(0xFF0F172A),
+      drawer: widget.drawer,
       appBar: AppBar(
         backgroundColor: const Color(0xFF1E1B4B),
         foregroundColor: Colors.white,
+        automaticallyImplyLeading: widget.drawer == null,
+        leading: widget.drawer != null
+            ? Builder(
+                builder: (scaffoldContext) => IconButton(
+                  tooltip: 'Open menu',
+                  onPressed: () => Scaffold.of(scaffoldContext).openDrawer(),
+                  icon: const Icon(Icons.menu_rounded),
+                ),
+              )
+            : null,
         title: const Text(
           'Winning chances',
           style: TextStyle(fontWeight: FontWeight.w700),
