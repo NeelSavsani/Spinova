@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'models/wheel_segment.dart';
 import 'pages/admin_settings_page.dart';
+import 'pages/qr_screen.dart';
 import 'pages/winning_chances_page.dart';
 import 'services/wheel_sound_player.dart';
 import 'widgets/spinning_wheel.dart';
@@ -112,6 +113,15 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     }
   }
 
+  Future<void> _openQrScreen() async {
+    if (_isSpinning) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => const QrScreen(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -120,6 +130,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
         isSpinning: _isSpinning,
         onOpenAdminSettings: _openAdminSettings,
         onOpenWinningChances: _openWinningChances,
+        onOpenQrScreen: _openQrScreen,
       ),
       body: Container(
         decoration: const BoxDecoration(
@@ -338,12 +349,14 @@ class _HomeDrawer extends StatelessWidget {
     required this.isSpinning,
     required this.onOpenAdminSettings,
     required this.onOpenWinningChances,
+    required this.onOpenQrScreen,
   });
 
   final int segmentCount;
   final bool isSpinning;
   final VoidCallback onOpenAdminSettings;
   final VoidCallback onOpenWinningChances;
+  final VoidCallback onOpenQrScreen;
 
   @override
   Widget build(BuildContext context) {
@@ -365,10 +378,14 @@ class _HomeDrawer extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(
-                    Icons.casino_rounded,
-                    color: Color(0xFFFACC15),
-                    size: 36,
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Image.asset(
+                      'assets/images/Spinova.png',
+                      width: 56,
+                      height: 56,
+                      fit: BoxFit.cover,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   const Text(
@@ -423,6 +440,20 @@ class _HomeDrawer extends StatelessWidget {
               onTap: () {
                 Navigator.of(context).pop();
                 onOpenWinningChances();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.qr_code_2_rounded),
+              title: const Text('QR Code'),
+              subtitle: Text(
+                isSpinning
+                    ? 'Wait for current spin to finish'
+                    : 'Display QR for another device to scan',
+              ),
+              enabled: !isSpinning,
+              onTap: () {
+                Navigator.of(context).pop();
+                onOpenQrScreen();
               },
             ),
           ],

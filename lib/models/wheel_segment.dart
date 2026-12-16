@@ -165,3 +165,85 @@ int pickWeightedSegmentIndex(List<int> weights, math.Random random) {
   }
   return weights.length - 1;
 }
+
+/// Evenly distributes [totalSpins] across [count] rewards, placing any extra
+/// remainder spins on the last rewards.
+List<int> distributeSpinsEvenly(int totalSpins, int count) {
+  if (count <= 0) {
+    throw ArgumentError.value(count, 'count', 'Must be positive');
+  }
+  final int safeTotal = totalSpins < 0 ? 0 : totalSpins;
+  final int base = safeTotal ~/ count;
+  final int remainder = safeTotal % count;
+  return List<int>.generate(
+    count,
+    (index) => base + (index >= count - remainder ? 1 : 0),
+  );
+}
+
+/// Redistributes [totalSpins] across rewards when the reward at [editedIndex]
+/// is updated to [editedValue] (clamped to `0..totalSpins`).
+///
+/// For any reward before the last (`editedIndex < count - 1`), earlier rewards
+/// keep their counts (unless `prefixSum + editedValue > totalSpins`) and the
+/// remaining spins are divided across the following rewards with any odd
+/// remainder added to the last rewards. When [editedIndex] is the last reward,
+/// the remaining spins are divided across the preceding rewards with any
+/// remainder added to the end of that preceding range.
+List<int> redistributeRewardSpins({
+  required List<int> currentSpins,
+  required int totalSpins,
+  required int editedIndex,
+  required int editedValue,
+}) {
+  final int count = currentSpins.length;
+  if (count == 0) return const <int>[];
+  if (editedIndex < 0 || editedIndex >= count) {
+    throw RangeError.index(editedIndex, currentSpins, 'editedIndex');
+  }
+
+  final int safeTotal = totalSpins < 0 ? 0 : totalSpins;
+  final int clampedValue = editedValue.clamp(0, safeTotal);
+  final List<int> next = List<int>.of(currentSpins);
+  next[editedIndex] = clampedValue;
+
+  if (count == 1) {
+    next[0] = safeTotal;
+    return next;
+  }
+
+  if (editedIndex < count - 1) {
+    int prefixSum = 0;
+    for (int i = 0; i < editedIndex; i++) {
+      prefixSum += next[i].clamp(0, safeTotal);
+    }
+
+    final int followingCount = count - 1 - editedIndex;
+    if (prefixSum + clampedValue <= safeTotal) {
+      final int remaining = safeTotal - prefixSum - clampedValue;
+      final List<int> tail = distributeSpinsEvenly(remaining, followingCount);
+      for (int i = 0; i < followingCount; i++) {
+        next[editedIndex + 1 + i] = tail[i];
+      }
+    } else {
+      // Overflowed earlier allocations: zero out following rewards and
+      // distribute remaining budget across the earlier rewards.
+      for (int i = editedIndex + 1; i < count; i++) {
+        next[i] = 0;
+      }
+      final int remainingPrefix = safeTotal - clampedValue;
+      final List<int> head = distributeSpinsEvenly(remainingPrefix, editedIndex);
+      for (int i = 0; i < editedIndex; i++) {
+        next[i] = head[i];
+      }
+    }
+  } else {
+    final int remaining = safeTotal - clampedValue;
+    final List<int> head = distributeSpinsEvenly(remaining, count - 1);
+    for (int i = 0; i < count - 1; i++) {
+      next[i] = head[i];
+    }
+  }
+
+  return next;
+}

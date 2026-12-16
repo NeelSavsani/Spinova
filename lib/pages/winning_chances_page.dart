@@ -77,18 +77,44 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
   bool get _isBalanced => _allocatedSum == _totalSpins;
 
   void _distributeEvenly() {
-    final int total = _totalSpins;
     final int count = _rewardControllers.length;
     if (count == 0) return;
 
-    final int base = total ~/ count;
-    final int remainder = total % count;
-
+    final List<int> distributed = distributeSpinsEvenly(_totalSpins, count);
     setState(() {
       _balanceError = null;
       for (int i = 0; i < count; i++) {
-        final int value = base + (i < remainder ? 1 : 0);
-        _rewardControllers[i].text = '$value';
+        _rewardControllers[i].text = '${distributed[i]}';
+      }
+    });
+  }
+
+  void _onTotalSpinsChanged(String _) {
+    _distributeEvenly();
+  }
+
+  void _onRewardSpinsChanged(int index, String raw) {
+    final int total = _totalSpins;
+    final int editedValue = int.tryParse(raw.trim()) ?? 0;
+    final List<int> nextSpins = redistributeRewardSpins(
+      currentSpins: _rewardSpins,
+      totalSpins: total,
+      editedIndex: index,
+      editedValue: editedValue,
+    );
+
+    setState(() {
+      _balanceError = null;
+      if (editedValue > total) {
+        final String clampedText = '${nextSpins[index]}';
+        _rewardControllers[index].value = TextEditingValue(
+          text: clampedText,
+          selection: TextSelection.collapsed(offset: clampedText.length),
+        );
+      }
+      for (int i = 0; i < _rewardControllers.length; i++) {
+        if (i == index) continue;
+        _rewardControllers[i].text = '${nextSpins[i]}';
       }
     });
   }
@@ -165,9 +191,7 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
                     _TotalSpinsCard(
                       controller: _totalSpinsController,
                       validator: _validateCount,
-                      onChanged: (_) => setState(() {
-                        _balanceError = null;
-                      }),
+                      onChanged: _onTotalSpinsChanged,
                     ),
                     const SizedBox(height: 12),
                     _AllocationStatusBanner(
@@ -197,9 +221,7 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
                           totalSpins: totalSpins,
                           currentSpins: _parseField(_rewardControllers[i]),
                           validator: _validateCount,
-                          onChanged: (_) => setState(() {
-                            _balanceError = null;
-                          }),
+                          onChanged: (value) => _onRewardSpinsChanged(i, value),
                         ),
                       ),
                   ],
@@ -228,9 +250,10 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
                     foregroundColor: _isBalanced
                         ? const Color(0xFF0F172A)
                         : Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    minimumSize: const Size.fromHeight(56),
+                    padding: const EdgeInsets.symmetric(vertical: 18),
                     textStyle: const TextStyle(
-                      fontSize: 15,
+                      fontSize: 16,
                       fontWeight: FontWeight.w800,
                     ),
                   ),

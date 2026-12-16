@@ -1,14 +1,50 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:spinova/main.dart';
 import 'package:spinova/models/wheel_segment.dart';
+import 'package:spinova/pages/qr_screen.dart';
+import 'package:spinova/pages/winning_chances_page.dart';
+import 'package:spinova/services/qr_session_service.dart';
 import 'package:spinova/services/wav_synthesizer.dart';
 import 'package:spinova/services/wheel_sound_player.dart';
+import 'package:spinova/widgets/qr_code_view.dart';
 import 'package:spinova/widgets/spinning_wheel.dart';
+
+class _FakeQrSessionService extends QrSessionService {
+  _FakeQrSessionService() : super(client: MockClient((_) async => http.Response('{}', 200)));
+
+  final StreamController<bool> scanController = StreamController<bool>();
+
+  @override
+  Future<QrSession> createSession() async {
+    return const QrSession(
+      token: 'test_token_12345678',
+      scanUrl: 'https://spinova-app-9482.web.app/scan?token=test_token_12345678',
+    );
+  }
+
+  @override
+  Stream<bool> watchSessionScanned(
+    String token, {
+    Duration pollInterval = const Duration(milliseconds: 900),
+  }) {
+    return scanController.stream;
+  }
+
+  @override
+  void dispose() {
+    scanController.close();
+    super.dispose();
+  }
+}
 
 class _RecordingSoundPlayer extends WheelSoundPlayer {
   int pegTickCount = 0;
@@ -111,6 +147,48 @@ void main() {
         picked.add(pickWeightedSegmentIndex(weights, random));
       }
       expect(picked, equals(<int>{2, 4}));
+    });
+  });
+
+  group('distributeSpinsEvenly & redistributeRewardSpins', () {
+    test('adds odd remainder spins to the last rewards', () {
+      expect(distributeSpinsEvenly(61, 5), [12, 12, 12, 12, 13]);
+      expect(distributeSpinsEvenly(100, 6), [16, 16, 17, 17, 17, 17]);
+    });
+
+    test('redistributes remaining spins after editing reward1 on 5 pieces', () {
+      // 5 pieces, total 60 spins, reward1 = 2 -> remaining 58 across 4 -> 14,14,15,15
+      expect(
+        redistributeRewardSpins(
+          currentSpins: [12, 12, 12, 12, 12],
+          totalSpins: 60,
+          editedIndex: 0,
+          editedValue: 2,
+        ),
+        [2, 14, 14, 15, 15],
+      );
+
+      // Odd remainder 57 across 4 -> 14,14,14,15 (extra spin on last reward)
+      expect(
+        redistributeRewardSpins(
+          currentSpins: [12, 12, 12, 12, 12],
+          totalSpins: 60,
+          editedIndex: 0,
+          editedValue: 3,
+        ),
+        [3, 14, 14, 14, 15],
+      );
+
+      // Sequential edit of reward2 preserves reward1 = 2
+      expect(
+        redistributeRewardSpins(
+          currentSpins: [2, 14, 14, 15, 15],
+          totalSpins: 60,
+          editedIndex: 1,
+          editedValue: 10,
+        ),
+        [2, 10, 16, 16, 16],
+      );
     });
   });
 
@@ -277,21 +355,8 @@ void main() {
         await tester.pump();
         expect(totalTextField.controller?.text, isNot('1000'));
 
-        // Set valid total spins = 100
+        // Set valid total spins = 100 -> automatically distributes to 16,16,17,17,17,17
         await tester.enterText(totalFieldFinder, '100');
-        await tester.pump();
-
-        // Attempting to save while sum (60) != totalSpins (100) stays on page
-        await tester.tap(find.text('Save'));
-        await tester.pump();
-        expect(
-          find.text('Sum of reward spins (60) must equal total spins (100).'),
-          findsOneWidget,
-        );
-        expect(find.text('Winning chances'), findsOneWidget);
-
-        // Distribute evenly across the 6 rewards -> 17,17,17,17,16,16 (= 100)
-        await tester.tap(find.text('Distribute evenly'));
         await tester.pump();
         expect(
           find.text('Balanced: 100 / 100 spins allocated'),
@@ -305,9 +370,127 @@ void main() {
             tester.widget<SpinningWheel>(find.byType(SpinningWheel));
         expect(
           wheelAfterSave.segmentWeights,
-          equals(<int>[17, 17, 17, 17, 16, 16]),
+          equals(<int>[16, 16, 17, 17, 17, 17]),
         );
       },
     );
+
+    testWidgets(
+      'Winning chances auto-balances 5 pieces and 60 spins when reward1 is set to 2',
+      (WidgetTester tester) async {
+        List<int>? savedSpins;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () async {
+                      savedSpins = await Navigator.of(context).push<List<int>>(
+                        MaterialPageRoute<List<int>>(
+                          builder: (_) => WinningChancesPage(
+                            segments: defaultWheelSegments.take(5).toList(),
+                            initialRewardSpins: const [12, 12, 12, 12, 12],
+                          ),
+                        ),
+                      );
+                    },
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey<String>('reward_spins_field_0')),
+          '2',
+        );
+        await tester.pump();
+
+        expect(
+          find.text('Balanced: 60 / 60 spins allocated'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        expect(savedSpins, equals(<int>[2, 14, 14, 15, 15]));
+      },
+    );
+
+    test('QrSessionService creates session and parses scanned state', () async {
+      bool scanned = false;
+      final MockClient mockClient = MockClient((http.Request request) async {
+        if (request.method == 'POST') {
+          expect(
+            request.url.toString(),
+            contains('firestore.googleapis.com/v1/projects/spinova-app-9482'),
+          );
+          return http.Response(request.body, 200);
+        }
+        return http.Response(
+          jsonEncode(<String, Object?>{
+            'fields': <String, Object?>{
+              'scanned': <String, Object?>{'booleanValue': scanned},
+            },
+          }),
+          200,
+        );
+      });
+
+      final QrSessionService service = QrSessionService(client: mockClient);
+      final QrSession session = await service.createSession();
+      expect(
+        session.scanUrl,
+        'https://spinova-app-9482.web.app/scan?token=${session.token}',
+      );
+      expect(await service.isSessionScanned(session.token), isFalse);
+
+      scanned = true;
+      expect(await service.isSessionScanned(session.token), isTrue);
+      service.dispose();
+    });
+
+    testWidgets(
+      'QrScreen displays one QR and hides it once scanned by another device',
+      (WidgetTester tester) async {
+        final _FakeQrSessionService fakeService = _FakeQrSessionService();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: QrScreen(sessionService: fakeService),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(QrCodeView), findsOneWidget);
+        expect(find.text('Scan QR Code'), findsOneWidget);
+
+        // Simulate remote scan event
+        fakeService.scanController.add(true);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(QrCodeView), findsNothing);
+        expect(find.text('QR Scanned'), findsOneWidget);
+
+        fakeService.dispose();
+      },
+    );
+
+    testWidgets('Sidebar lists QR Code navigation item', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(const SpinovaApp());
+      await tester.tap(find.byIcon(Icons.menu_rounded));
+      await tester.pumpAndSettle();
+
+      expect(find.text('QR Code'), findsOneWidget);
+    });
   });
 }

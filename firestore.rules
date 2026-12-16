@@ -1,0 +1,16 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /qr_sessions/{token} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if request.resource.data.keys().hasOnly(['scanned', 'createdAt'])
+                    && request.resource.data.scanned == false;
+      allow update: if resource.data.scanned == false
+                    && request.resource.data.scanned == true
+                    && request.resource.data.keys().hasOnly(['scanned', 'createdAt', 'scannedAt']);
+      allow delete: if false;
+    }
+  }
+}

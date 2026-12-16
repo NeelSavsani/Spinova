@@ -214,9 +214,10 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFFFACC15),
                     foregroundColor: const Color(0xFF0F172A),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    minimumSize: const Size.fromHeight(56),
+                    padding: const EdgeInsets.symmetric(vertical: 18),
                     textStyle: const TextStyle(
-                      fontSize: 15,
+                      fontSize: 16,
                       fontWeight: FontWeight.w800,
                     ),
                   ),

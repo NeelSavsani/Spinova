@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spinova QR</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #1e1b4b, #0f172a 55%, #020617);
+      color: #ffffff;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 360px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 20px;
+      padding: 36px 24px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .badge {
+      width: 72px;
+      height: 72px;
+      margin: 0 auto 20px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(52, 211, 153, 0.16);
+      border: 2px solid #34d399;
+      font-size: 34px;
+      color: #34d399;
+    }
+    .badge.error {
+      background: rgba(248, 113, 113, 0.16);
+      border-color: #f87171;
+      color: #f87171;
+    }
+    h1 {
+      font-size: 28px;
+      font-weight: 800;
+      margin-bottom: 10px;
+      letter-spacing: 0.3px;
+    }
+    p {
+      font-size: 14px;
+      color: rgba(255, 255, 255, 0.72);
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="badge" class="badge">…</div>
+    <h1 id="title">Verifying…</h1>
+    <p id="subtitle">Confirming your Spinova QR scan.</p>
+  </div>
+
+  <script>
+    (async function () {
+      const badge = document.getElementById("badge");
+      const title = document.getElementById("title");
+      const subtitle = document.getElementById("subtitle");
+
+      const params = new URLSearchParams(window.location.search);
+      const token = (params.get("token") || "").trim();
+
+      if (!token || !/^[a-zA-Z0-9_-]{8,80}$/.test(token)) {
+        badge.textContent = "!";
+        badge.classList.add("error");
+        title.textContent = "Invalid QR";
+        subtitle.textContent = "Missing or invalid scan token.";
+        return;
+      }
+
+      const docUrl =
+        "https://firestore.googleapis.com/v1/projects/spinova-app-9482/databases/(default)/documents/qr_sessions/" +
+        encodeURIComponent(token);
+
+      try {
+        const res = await fetch(
+          docUrl + "?updateMask.fieldPaths=scanned&updateMask.fieldPaths=scannedAt",
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              fields: {
+                scanned: { booleanValue: true },
+                scannedAt: { integerValue: String(Date.now()) }
+              }
+            })
+          }
+        );
+
+        if (res.ok) {
+          badge.textContent = "✓";
+          title.textContent = "Scanned";
+          subtitle.textContent = "The QR code has been scanned successfully.";
+          return;
+        }
+
+        // Check if already scanned
+        const check = await fetch(docUrl);
+        if (check.ok) {
+          const data = await check.json();
+          if (data && data.fields && data.fields.scanned && data.fields.scanned.booleanValue === true) {
+            badge.textContent = "✓";
+            title.textContent = "Scanned";
+            subtitle.textContent = "This QR code has already been scanned.";
+            return;
+          }
+        }
+
+        throw new Error("HTTP " + res.status);
+      } catch (err) {
+        badge.textContent = "!";
+        badge.classList.add("error");
+        title.textContent = "Scan Failed";
+        subtitle.textContent = "Could not confirm scan. Please try again.";
+      }
+    })();
+  </script>
+</body>
+</html>
