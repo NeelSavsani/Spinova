@@ -10,7 +10,6 @@ import 'package:http/testing.dart';
 
 import 'package:spinova/main.dart';
 import 'package:spinova/models/wheel_segment.dart';
-import 'package:spinova/pages/qr_screen.dart';
 import 'package:spinova/pages/winning_chances_page.dart';
 import 'package:spinova/services/qr_session_service.dart';
 import 'package:spinova/services/wav_synthesizer.dart';
@@ -19,16 +18,26 @@ import 'package:spinova/widgets/qr_code_view.dart';
 import 'package:spinova/widgets/spinning_wheel.dart';
 
 class _FakeQrSessionService extends QrSessionService {
-  _FakeQrSessionService() : super(client: MockClient((_) async => http.Response('{}', 200)));
+  _FakeQrSessionService()
+      : super(client: MockClient((_) async => http.Response('{}', 200)));
 
-  final StreamController<bool> scanController = StreamController<bool>();
+  int createdCount = 0;
+  StreamController<bool>? _scanController;
 
   @override
   Future<QrSession> createSession() async {
-    return const QrSession(
-      token: 'test_token_12345678',
-      scanUrl: 'https://spinova-app-9482.web.app/scan?token=test_token_12345678',
+    unawaited(_scanController?.close());
+    _scanController = StreamController<bool>();
+    createdCount++;
+    final String token = 'test_token_$createdCount';
+    return QrSession(
+      token: token,
+      scanUrl: 'https://spinova-app-9482.web.app/scan?token=$token',
     );
+  }
+
+  void triggerScan() {
+    _scanController?.add(true);
   }
 
   @override
@@ -36,12 +45,12 @@ class _FakeQrSessionService extends QrSessionService {
     String token, {
     Duration pollInterval = const Duration(milliseconds: 900),
   }) {
-    return scanController.stream;
+    return _scanController?.stream ?? const Stream<bool>.empty();
   }
 
   @override
   void dispose() {
-    scanController.close();
+    _scanController?.close();
     super.dispose();
   }
 }
@@ -250,15 +259,18 @@ void main() {
   });
 
   group('SpinovaApp widget', () {
-    testWidgets('renders centered spinning wheel, sound toggle, and spins', (
+    testWidgets('renders centered spinning wheel, QR code, sound toggle, and spins', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(const SpinovaApp());
+      final _FakeQrSessionService fakeService = _FakeQrSessionService();
+      await tester.pumpWidget(SpinovaApp(qrSessionService: fakeService));
+      await tester.pump();
 
       expect(find.text('Spin & Win'), findsOneWidget);
       expect(find.text('SPIN'), findsOneWidget);
-      expect(find.text('SPIN THE WHEEL'), findsOneWidget);
+      expect(find.text('SPIN THE WHEEL'), findsNothing);
       expect(find.byType(SpinningWheel), findsOneWidget);
+      expect(find.byType(QrCodeView), findsOneWidget);
       expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.volume_up_rounded));
@@ -269,30 +281,33 @@ void main() {
       await tester.pump();
       expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
 
-      await tester.tap(find.text('SPIN THE WHEEL'));
+      await tester.tap(find.text('SPIN'));
       await tester.pump();
 
-      expect(find.text('SPINNING...'), findsOneWidget);
+      expect(find.text('Good luck! Wheel is spinning...'), findsOneWidget);
 
       await tester.pumpAndSettle();
 
-      expect(find.text('SPIN THE WHEEL'), findsOneWidget);
       expect(
         find.textContaining(RegExp(r'You won|Better luck next time')),
         findsOneWidget,
       );
+      fakeService.dispose();
     });
 
     testWidgets(
       'opens Admin Settings from sidebar and updates wheel rewards and pieces',
       (WidgetTester tester) async {
-        await tester.pumpWidget(const SpinovaApp());
+        final _FakeQrSessionService fakeService = _FakeQrSessionService();
+        await tester.pumpWidget(SpinovaApp(qrSessionService: fakeService));
+        await tester.pump();
 
         // Open sidebar drawer from home screen
         await tester.tap(find.byIcon(Icons.menu_rounded));
         await tester.pumpAndSettle();
 
         expect(find.text('Admin Settings'), findsOneWidget);
+        expect(find.text('QR Code'), findsNothing);
 
         // Navigate to Admin Settings
         await tester.tap(find.text('Admin Settings'));
@@ -321,7 +336,8 @@ void main() {
             tester.widget<SpinningWheel>(find.byType(SpinningWheel));
         expect(updatedWheel.segments.length, 7);
         expect(updatedWheel.segments.last.label, 'Free Coffee');
-        expect(find.text('Tap SPIN across 7 rewards'), findsOneWidget);
+        expect(find.text('Scan QR to spin across 7 rewards'), findsOneWidget);
+        fakeService.dispose();
       },
     );
 
@@ -458,39 +474,56 @@ void main() {
     });
 
     testWidgets(
-      'QrScreen displays one QR and hides it once scanned by another device',
+      'QR scan removes QR below wheel, starts spin, and regenerates QR after 10 seconds',
       (WidgetTester tester) async {
         final _FakeQrSessionService fakeService = _FakeQrSessionService();
+        await tester.pumpWidget(SpinovaApp(qrSessionService: fakeService));
+        await tester.pump();
 
-        await tester.pumpWidget(
-          MaterialApp(
-            home: QrScreen(sessionService: fakeService),
-          ),
-        );
-        await tester.pumpAndSettle();
-
+        // Initially shows QR #1 below the wheel
+        expect(fakeService.createdCount, 1);
         expect(find.byType(QrCodeView), findsOneWidget);
-        expect(find.text('Scan QR Code'), findsOneWidget);
+        expect(
+          tester.widget<QrCodeView>(find.byType(QrCodeView)).data,
+          'https://spinova-app-9482.web.app/scan?token=test_token_1',
+        );
 
-        // Simulate remote scan event
-        fakeService.scanController.add(true);
-        await tester.pumpAndSettle();
+        // Another device scans the QR
+        fakeService.triggerScan();
+        await tester.pump();
 
+        // QR disappears immediately and wheel begins spinning
         expect(find.byType(QrCodeView), findsNothing);
-        expect(find.text('QR Scanned'), findsOneWidget);
+        expect(find.text('Good luck! Wheel is spinning...'), findsOneWidget);
+        expect(find.text('New QR in 10s...'), findsOneWidget);
+
+        // Advance 5 seconds: spin finishes, QR is still removed during cooldown
+        for (int i = 0; i < 5; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(find.byType(QrCodeView), findsNothing);
+        expect(
+          find.textContaining(RegExp(r'You won|Better luck next time')),
+          findsOneWidget,
+        );
+        expect(find.text('New QR in 5s...'), findsOneWidget);
+
+        // Advance remaining 5 seconds (total 10s): new QR #2 regenerates
+        for (int i = 0; i < 5; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        await tester.pump();
+        await tester.pump();
+
+        expect(fakeService.createdCount, 2);
+        expect(find.byType(QrCodeView), findsOneWidget);
+        expect(
+          tester.widget<QrCodeView>(find.byType(QrCodeView)).data,
+          'https://spinova-app-9482.web.app/scan?token=test_token_2',
+        );
 
         fakeService.dispose();
       },
     );
-
-    testWidgets('Sidebar lists QR Code navigation item', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(const SpinovaApp());
-      await tester.tap(find.byIcon(Icons.menu_rounded));
-      await tester.pumpAndSettle();
-
-      expect(find.text('QR Code'), findsOneWidget);
-    });
   });
 }

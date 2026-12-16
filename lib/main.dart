@@ -1,11 +1,13 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'models/wheel_segment.dart';
 import 'pages/admin_settings_page.dart';
-import 'pages/qr_screen.dart';
 import 'pages/winning_chances_page.dart';
+import 'services/qr_session_service.dart';
 import 'services/wheel_sound_player.dart';
+import 'widgets/qr_code_view.dart';
 import 'widgets/spinning_wheel.dart';
 
 void main() {
@@ -14,7 +16,13 @@ void main() {
 
 /// Root application widget for Spinova.
 class SpinovaApp extends StatelessWidget {
-  const SpinovaApp({super.key});
+  const SpinovaApp({
+    super.key,
+    this.qrSessionService,
+  });
+
+  /// Optional QR session service override for testing.
+  final QrSessionService? qrSessionService;
 
   @override
   Widget build(BuildContext context) {
@@ -28,32 +36,140 @@ class SpinovaApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const SpinWheelPage(),
+      home: SpinWheelPage(qrSessionService: qrSessionService),
     );
   }
 }
 
-/// Main screen displaying the centered 6-piece spinning wheel and result card.
+/// Main screen displaying the centered spinning wheel, result card, and a
+/// single-use QR code below the wheel that triggers a spin when scanned and
+/// regenerates 10 seconds later.
 class SpinWheelPage extends StatefulWidget {
-  const SpinWheelPage({super.key});
+  const SpinWheelPage({
+    super.key,
+    this.qrSessionService,
+  });
+
+  /// Optional QR session service override for testing.
+  final QrSessionService? qrSessionService;
 
   @override
   State<SpinWheelPage> createState() => _SpinWheelPageState();
 }
 
 class _SpinWheelPageState extends State<SpinWheelPage> {
+  static const Duration _qrRegenDelay = Duration(seconds: 10);
+
   final SpinningWheelController _wheelController = SpinningWheelController();
   final WheelSoundPlayer _soundPlayer = WheelSoundPlayer();
+
+  late final QrSessionService _qrService;
+  late final bool _ownsQrService;
+
+  StreamSubscription<bool>? _scanSubscription;
+  Timer? _qrRegenTimer;
+  Timer? _qrCountdownTimer;
+
   List<WheelSegment> _segments = List<WheelSegment>.of(defaultWheelSegments);
   List<int> _rewardSpins = List<int>.filled(defaultWheelSegments.length, 10);
   WheelSegment? _lastResult;
   bool _isSpinning = false;
   bool _soundEnabled = true;
 
+  QrSession? _qrSession;
+  bool _qrLoading = true;
+  String? _qrError;
+  int _regenSecondsRemaining = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownsQrService = widget.qrSessionService == null;
+    _qrService = widget.qrSessionService ?? QrSessionService();
+    _createQrSession();
+  }
+
   @override
   void dispose() {
+    _scanSubscription?.cancel();
+    _qrRegenTimer?.cancel();
+    _qrCountdownTimer?.cancel();
+    if (_ownsQrService) {
+      _qrService.dispose();
+    }
     _wheelController.dispose();
     super.dispose();
+  }
+
+  Future<void> _createQrSession() async {
+    final StreamSubscription<bool>? prevSub = _scanSubscription;
+    _scanSubscription = null;
+    if (prevSub != null) {
+      await prevSub.cancel();
+    }
+    _qrRegenTimer?.cancel();
+    _qrCountdownTimer?.cancel();
+
+    if (!mounted) return;
+    setState(() {
+      _qrLoading = true;
+      _qrError = null;
+      _qrSession = null;
+      _regenSecondsRemaining = 0;
+    });
+
+    try {
+      final QrSession session = await _qrService.createSession();
+      if (!mounted) return;
+      setState(() {
+        _qrSession = session;
+        _qrLoading = false;
+      });
+      _scanSubscription =
+          _qrService.watchSessionScanned(session.token).listen((bool scanned) {
+        if (!mounted || !scanned) return;
+        _onQrScanned();
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _qrLoading = false;
+        _qrError = 'Could not load QR code';
+      });
+    }
+  }
+
+  void _onQrScanned() {
+    _scanSubscription?.cancel();
+    _scanSubscription = null;
+    _qrRegenTimer?.cancel();
+    _qrCountdownTimer?.cancel();
+
+    setState(() {
+      _qrSession = null;
+      _qrLoading = false;
+      _qrError = null;
+      _regenSecondsRemaining = _qrRegenDelay.inSeconds;
+    });
+
+    _wheelController.spin();
+
+    _qrCountdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        if (_regenSecondsRemaining > 1) {
+          _regenSecondsRemaining--;
+        } else {
+          _regenSecondsRemaining = 0;
+          timer.cancel();
+        }
+      });
+    });
+
+    _qrRegenTimer = Timer(_qrRegenDelay, _createQrSession);
   }
 
   void _toggleSound() {
@@ -113,15 +229,6 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     }
   }
 
-  Future<void> _openQrScreen() async {
-    if (_isSpinning) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => const QrScreen(),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -130,7 +237,6 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
         isSpinning: _isSpinning,
         onOpenAdminSettings: _openAdminSettings,
         onOpenWinningChances: _openWinningChances,
-        onOpenQrScreen: _openQrScreen,
       ),
       body: Container(
         decoration: const BoxDecoration(
@@ -150,16 +256,18 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
               LayoutBuilder(
                 builder: (context, constraints) {
                   final double maxWheelByWidth = constraints.maxWidth - 48;
-                  final double maxWheelByHeight = constraints.maxHeight - 280;
+                  final double maxWheelByHeight = constraints.maxHeight - 335;
                   final double wheelSize = math
                       .min(maxWheelByWidth, maxWheelByHeight)
-                      .clamp(200.0, 380.0);
+                      .clamp(180.0, 340.0);
+                  final double qrSize =
+                      (constraints.maxHeight * 0.22).clamp(124.0, 168.0);
 
                   return Center(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 24,
-                        vertical: 16,
+                        vertical: 12,
                       ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -168,22 +276,22 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                           const Text(
                             'Spin & Win',
                             style: TextStyle(
-                              fontSize: 30,
+                              fontSize: 28,
                               fontWeight: FontWeight.w800,
                               color: Colors.white,
                               letterSpacing: 0.4,
                             ),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 4),
                           Text(
-                            'Tap SPIN across ${_segments.length} rewards',
+                            'Scan QR to spin across ${_segments.length} rewards',
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              fontSize: 14,
+                              fontSize: 13.5,
                               color: Colors.white.withValues(alpha: 0.72),
                             ),
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 16),
                           SpinningWheel(
                             segments: _segments,
                             segmentWeights: _rewardSpins,
@@ -193,40 +301,19 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                             onSpinStart: _handleSpinStart,
                             onSpinEnd: _handleSpinEnd,
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 16),
                           _ResultBanner(
                             result: _lastResult,
                             isSpinning: _isSpinning,
                           ),
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                            onPressed:
-                                _isSpinning ? null : _wheelController.spin,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFFFACC15),
-                              foregroundColor: const Color(0xFF0F172A),
-                              disabledBackgroundColor:
-                                  Colors.white.withValues(alpha: 0.14),
-                              disabledForegroundColor:
-                                  Colors.white.withValues(alpha: 0.5),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 32,
-                                vertical: 16,
-                              ),
-                              textStyle: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
-                            icon: Icon(
-                              _isSpinning
-                                  ? Icons.hourglass_top_rounded
-                                  : Icons.card_giftcard_rounded,
-                            ),
-                            label: Text(
-                              _isSpinning ? 'SPINNING...' : 'SPIN THE WHEEL',
-                            ),
+                          const SizedBox(height: 14),
+                          _QrSpinSection(
+                            session: _qrSession,
+                            isLoading: _qrLoading,
+                            errorMessage: _qrError,
+                            regenSecondsRemaining: _regenSecondsRemaining,
+                            qrSize: qrSize,
+                            onRetry: _createQrSession,
                           ),
                         ],
                       ),
@@ -274,6 +361,114 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
   }
 }
 
+class _QrSpinSection extends StatelessWidget {
+  const _QrSpinSection({
+    required this.session,
+    required this.isLoading,
+    required this.errorMessage,
+    required this.regenSecondsRemaining,
+    required this.qrSize,
+    required this.onRetry,
+  });
+
+  final QrSession? session;
+  final bool isLoading;
+  final String? errorMessage;
+  final int regenSecondsRemaining;
+  final double qrSize;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    if (session != null) {
+      return Column(
+        key: ValueKey<String>('qr_${session!.token}'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          QrCodeView(data: session!.scanUrl, size: qrSize),
+          const SizedBox(height: 8),
+          Text(
+            'Scan QR code to spin',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.72),
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (isLoading) {
+      return SizedBox(
+        height: qrSize,
+        child: const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(color: Color(0xFFFACC15)),
+              SizedBox(height: 10),
+              Text(
+                'Generating QR...',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (errorMessage != null) {
+      return SizedBox(
+        height: qrSize,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                errorMessage!,
+                style: const TextStyle(color: Color(0xFFF87171), fontSize: 13),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Retry QR'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: qrSize,
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.14),
+            ),
+          ),
+          child: Text(
+            regenSecondsRemaining > 0
+                ? 'New QR in ${regenSecondsRemaining}s...'
+                : 'Preparing new QR...',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.8),
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ResultBanner extends StatelessWidget {
   const _ResultBanner({
     required this.result,
@@ -294,8 +489,8 @@ class _ResultBanner extends StatelessWidget {
       icon = Icons.autorenew_rounded;
       accentColor = const Color(0xFF38BDF8);
     } else if (result == null) {
-      message = 'Press SPIN to reveal your reward';
-      icon = Icons.card_giftcard_rounded;
+      message = 'Scan the QR code below to spin';
+      icon = Icons.qr_code_scanner_rounded;
       accentColor = Colors.white70;
     } else if (result!.isWin) {
       message = 'Congratulations! You won ${result!.label}!';
@@ -312,7 +507,7 @@ class _ResultBanner extends StatelessWidget {
       child: Container(
         key: ValueKey<String>(message),
         constraints: const BoxConstraints(maxWidth: 380),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(14),
@@ -323,7 +518,7 @@ class _ResultBanner extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: accentColor, size: 22),
+            Icon(icon, color: accentColor, size: 20),
             const SizedBox(width: 10),
             Flexible(
               child: Text(
@@ -331,7 +526,7 @@ class _ResultBanner extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 15,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -349,14 +544,12 @@ class _HomeDrawer extends StatelessWidget {
     required this.isSpinning,
     required this.onOpenAdminSettings,
     required this.onOpenWinningChances,
-    required this.onOpenQrScreen,
   });
 
   final int segmentCount;
   final bool isSpinning;
   final VoidCallback onOpenAdminSettings;
   final VoidCallback onOpenWinningChances;
-  final VoidCallback onOpenQrScreen;
 
   @override
   Widget build(BuildContext context) {
@@ -440,20 +633,6 @@ class _HomeDrawer extends StatelessWidget {
               onTap: () {
                 Navigator.of(context).pop();
                 onOpenWinningChances();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.qr_code_2_rounded),
-              title: const Text('QR Code'),
-              subtitle: Text(
-                isSpinning
-                    ? 'Wait for current spin to finish'
-                    : 'Display QR for another device to scan',
-              ),
-              enabled: !isSpinning,
-              onTap: () {
-                Navigator.of(context).pop();
-                onOpenQrScreen();
               },
             ),
           ],
