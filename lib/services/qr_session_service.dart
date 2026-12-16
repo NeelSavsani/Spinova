@@ -97,6 +97,57 @@ class QrSessionService {
     return scannedField['booleanValue'] == true;
   }
 
+  /// Writes the final wheel award to Firestore so the scanning phone displays it.
+  Future<void> completeSession(
+    String token, {
+    required String rewardLabel,
+    required bool isWin,
+  }) async {
+    final Uri uri = _documentUri(token).replace(
+      queryParameters: const <String, String>{
+        'updateMask.fieldPaths': 'rewardLabel',
+      },
+    );
+    // Build query string manually so repeated `updateMask.fieldPaths` keys are preserved.
+    final Uri patchUri = Uri.parse(
+      '$uri&updateMask.fieldPaths=rewardIsWin&updateMask.fieldPaths=completedAt',
+    );
+    final String body = jsonEncode(<String, Object?>{
+      'fields': <String, Object?>{
+        'rewardLabel': <String, Object?>{'stringValue': rewardLabel},
+        'rewardIsWin': <String, Object?>{'booleanValue': isWin},
+        'completedAt': <String, Object?>{
+          'integerValue': '${DateTime.now().millisecondsSinceEpoch}',
+        },
+      },
+    });
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final http.Response response = await _client.patch(
+          patchUri,
+          headers: const <String, String>{'Content-Type': 'application/json'},
+          body: body,
+        );
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          return;
+        }
+      } catch (_) {
+        // Retry once on transient network drop.
+      }
+    }
+  }
+
+  /// Disposes/deletes the Firestore session document for [token] once completed
+  /// so the link and document are cleaned up.
+  Future<void> disposeSession(String token) async {
+    try {
+      await _client.delete(_documentUri(token));
+    } catch (_) {
+      // Ignore transient cleanup failures; rules already block re-use.
+    }
+  }
+
   /// Polls Firestore until [token] is marked as scanned (`true`).
   Stream<bool> watchSessionScanned(
     String token, {

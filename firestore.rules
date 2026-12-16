@@ -7,10 +7,30 @@ service cloud.firestore {
       allow list: if false;
       allow create: if request.resource.data.keys().hasOnly(['scanned', 'createdAt'])
                     && request.resource.data.scanned == false;
-      allow update: if resource.data.scanned == false
-                    && request.resource.data.scanned == true
-                    && request.resource.data.keys().hasOnly(['scanned', 'createdAt', 'scannedAt']);
-      allow delete: if false;
+      allow update: if (
+                      resource.data.scanned == false
+                      && request.resource.data.scanned == true
+                      && request.resource.data.keys().hasOnly([
+                        'scanned',
+                        'createdAt',
+                        'scannedAt'
+                      ])
+                    ) || (
+                      resource.data.scanned == true
+                      && !('rewardLabel' in resource.data)
+                      && request.resource.data.scanned == true
+                      && request.resource.data.rewardLabel is string
+                      && request.resource.data.rewardIsWin is bool
+                      && request.resource.data.keys().hasOnly([
+                        'scanned',
+                        'createdAt',
+                        'scannedAt',
+                        'rewardLabel',
+                        'rewardIsWin',
+                        'completedAt'
+                      ])
+                    );
+      allow delete: if resource.data.scanned == true;
     }
   }
 }

@@ -79,6 +79,8 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
   QrSession? _qrSession;
   bool _qrLoading = true;
   String? _qrError;
+  bool _pendingRegenAfterSpin = false;
+  String? _activeScannedToken;
   int _regenSecondsRemaining = 0;
 
   @override
@@ -94,6 +96,11 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     _scanSubscription?.cancel();
     _qrRegenTimer?.cancel();
     _qrCountdownTimer?.cancel();
+    final String? tokenToDispose = _activeScannedToken;
+    _activeScannedToken = null;
+    if (tokenToDispose != null) {
+      unawaited(_qrService.disposeSession(tokenToDispose));
+    }
     if (_ownsQrService) {
       _qrService.dispose();
     }
@@ -110,11 +117,18 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     _qrRegenTimer?.cancel();
     _qrCountdownTimer?.cancel();
 
+    final String? oldScannedToken = _activeScannedToken;
+    _activeScannedToken = null;
+    if (oldScannedToken != null) {
+      unawaited(_qrService.disposeSession(oldScannedToken));
+    }
+
     if (!mounted) return;
     setState(() {
       _qrLoading = true;
       _qrError = null;
       _qrSession = null;
+      _pendingRegenAfterSpin = false;
       _regenSecondsRemaining = 0;
     });
 
@@ -128,7 +142,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
       _scanSubscription =
           _qrService.watchSessionScanned(session.token).listen((bool scanned) {
         if (!mounted || !scanned) return;
-        _onQrScanned();
+        _onQrScanned(session.token);
       });
     } catch (_) {
       if (!mounted) return;
@@ -139,7 +153,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     }
   }
 
-  void _onQrScanned() {
+  void _onQrScanned(String scannedToken) {
     _scanSubscription?.cancel();
     _scanSubscription = null;
     _qrRegenTimer?.cancel();
@@ -149,10 +163,21 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
       _qrSession = null;
       _qrLoading = false;
       _qrError = null;
-      _regenSecondsRemaining = _qrRegenDelay.inSeconds;
+      _activeScannedToken = scannedToken;
+      _pendingRegenAfterSpin = true;
+      _regenSecondsRemaining = 0;
     });
 
     _wheelController.spin();
+  }
+
+  void _startQrRegenCountdown() {
+    _qrRegenTimer?.cancel();
+    _qrCountdownTimer?.cancel();
+
+    setState(() {
+      _regenSecondsRemaining = _qrRegenDelay.inSeconds;
+    });
 
     _qrCountdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
@@ -186,10 +211,25 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
   }
 
   void _handleSpinEnd(WheelSegment segment) {
+    final bool shouldRegenerate = _pendingRegenAfterSpin;
+    final String? scannedToken = _activeScannedToken;
     setState(() {
       _isSpinning = false;
       _lastResult = segment;
+      _pendingRegenAfterSpin = false;
     });
+    if (scannedToken != null) {
+      unawaited(
+        _qrService.completeSession(
+          scannedToken,
+          rewardLabel: segment.label,
+          isWin: segment.isWin,
+        ),
+      );
+    }
+    if (shouldRegenerate) {
+      _startQrRegenCountdown();
+    }
   }
 
   Future<void> _openAdminSettings() async {
@@ -310,6 +350,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                           _QrSpinSection(
                             session: _qrSession,
                             isLoading: _qrLoading,
+                            isSpinning: _isSpinning,
                             errorMessage: _qrError,
                             regenSecondsRemaining: _regenSecondsRemaining,
                             qrSize: qrSize,
@@ -365,6 +406,7 @@ class _QrSpinSection extends StatelessWidget {
   const _QrSpinSection({
     required this.session,
     required this.isLoading,
+    required this.isSpinning,
     required this.errorMessage,
     required this.regenSecondsRemaining,
     required this.qrSize,
@@ -373,6 +415,7 @@ class _QrSpinSection extends StatelessWidget {
 
   final QrSession? session;
   final bool isLoading;
+  final bool isSpinning;
   final String? errorMessage;
   final int regenSecondsRemaining;
   final double qrSize;
@@ -454,9 +497,11 @@ class _QrSpinSection extends StatelessWidget {
             ),
           ),
           child: Text(
-            regenSecondsRemaining > 0
-                ? 'New QR in ${regenSecondsRemaining}s...'
-                : 'Preparing new QR...',
+            isSpinning
+                ? 'Wheel is spinning...'
+                : (regenSecondsRemaining > 0
+                    ? 'New QR in ${regenSecondsRemaining}s...'
+                    : 'Preparing new QR...'),
             style: TextStyle(
               color: Colors.white.withValues(alpha: 0.8),
               fontSize: 13.5,

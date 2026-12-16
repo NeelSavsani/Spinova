@@ -22,6 +22,9 @@ class _FakeQrSessionService extends QrSessionService {
       : super(client: MockClient((_) async => http.Response('{}', 200)));
 
   int createdCount = 0;
+  final List<String> disposedTokens = <String>[];
+  final Map<String, ({String label, bool isWin})> completedAwards =
+      <String, ({String label, bool isWin})>{};
   StreamController<bool>? _scanController;
 
   @override
@@ -34,6 +37,20 @@ class _FakeQrSessionService extends QrSessionService {
       token: token,
       scanUrl: 'https://spinova-app-9482.web.app/scan?token=$token',
     );
+  }
+
+  @override
+  Future<void> completeSession(
+    String token, {
+    required String rewardLabel,
+    required bool isWin,
+  }) async {
+    completedAwards[token] = (label: rewardLabel, isWin: isWin);
+  }
+
+  @override
+  Future<void> disposeSession(String token) async {
+    disposedTokens.add(token);
   }
 
   void triggerScan() {
@@ -440,8 +457,10 @@ void main() {
       },
     );
 
-    test('QrSessionService creates session and parses scanned state', () async {
+    test('QrSessionService creates, reads, completes, and disposes session', () async {
       bool scanned = false;
+      bool deleted = false;
+      String? patchedReward;
       final MockClient mockClient = MockClient((http.Request request) async {
         if (request.method == 'POST') {
           expect(
@@ -449,6 +468,20 @@ void main() {
             contains('firestore.googleapis.com/v1/projects/spinova-app-9482'),
           );
           return http.Response(request.body, 200);
+        }
+        if (request.method == 'PATCH') {
+          final Map<String, dynamic> decoded =
+              jsonDecode(request.body) as Map<String, dynamic>;
+          final Map<String, dynamic> fields =
+              decoded['fields'] as Map<String, dynamic>;
+          patchedReward =
+              (fields['rewardLabel'] as Map<String, dynamic>)['stringValue']
+                  as String;
+          return http.Response(request.body, 200);
+        }
+        if (request.method == 'DELETE') {
+          deleted = true;
+          return http.Response('', 200);
         }
         return http.Response(
           jsonEncode(<String, Object?>{
@@ -470,11 +503,21 @@ void main() {
 
       scanned = true;
       expect(await service.isSessionScanned(session.token), isTrue);
+
+      await service.completeSession(
+        session.token,
+        rewardLabel: '30% off',
+        isWin: true,
+      );
+      expect(patchedReward, '30% off');
+
+      await service.disposeSession(session.token);
+      expect(deleted, isTrue);
       service.dispose();
     });
 
     testWidgets(
-      'QR scan removes QR below wheel, starts spin, and regenerates QR after 10 seconds',
+      'QR scan removes QR, spins wheel, publishes award to phone, and regenerates QR 10s after stopping',
       (WidgetTester tester) async {
         final _FakeQrSessionService fakeService = _FakeQrSessionService();
         await tester.pumpWidget(SpinovaApp(qrSessionService: fakeService));
@@ -495,26 +538,34 @@ void main() {
         // QR disappears immediately and wheel begins spinning
         expect(find.byType(QrCodeView), findsNothing);
         expect(find.text('Good luck! Wheel is spinning...'), findsOneWidget);
-        expect(find.text('New QR in 10s...'), findsOneWidget);
+        expect(find.text('Wheel is spinning...'), findsOneWidget);
+        expect(fakeService.completedAwards.containsKey('test_token_1'), isFalse);
 
-        // Advance 5 seconds: spin finishes, QR is still removed during cooldown
-        for (int i = 0; i < 5; i++) {
-          await tester.pump(const Duration(seconds: 1));
-        }
+        // Settle the 4.2s wheel spin animation -> reward is published for phone & 10s countdown begins
+        await tester.pumpAndSettle();
         expect(find.byType(QrCodeView), findsNothing);
         expect(
           find.textContaining(RegExp(r'You won|Better luck next time')),
           findsOneWidget,
         );
+        expect(fakeService.completedAwards.containsKey('test_token_1'), isTrue);
+        expect(find.text('New QR in 10s...'), findsOneWidget);
+
+        // Advance 5 seconds after stopping -> still waiting (New QR in 5s...)
+        for (int i = 0; i < 5; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(find.byType(QrCodeView), findsNothing);
         expect(find.text('New QR in 5s...'), findsOneWidget);
 
-        // Advance remaining 5 seconds (total 10s): new QR #2 regenerates
+        // Advance remaining 5 seconds (10s after stopping) -> old session disposed & new QR #2 regenerates
         for (int i = 0; i < 5; i++) {
           await tester.pump(const Duration(seconds: 1));
         }
         await tester.pump();
         await tester.pump();
 
+        expect(fakeService.disposedTokens, equals(<String>['test_token_1']));
         expect(fakeService.createdCount, 2);
         expect(find.byType(QrCodeView), findsOneWidget);
         expect(

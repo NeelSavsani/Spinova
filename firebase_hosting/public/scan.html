@@ -27,8 +27,8 @@
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
     }
     .badge {
-      width: 76px;
-      height: 76px;
+      width: 78px;
+      height: 78px;
       margin: 0 auto 20px;
       border-radius: 50%;
       display: flex;
@@ -37,21 +37,50 @@
       background: rgba(250, 204, 21, 0.14);
       border: 3px solid rgba(250, 204, 21, 0.35);
       border-top-color: #facc15;
-      font-size: 30px;
+      font-size: 32px;
+      font-weight: 800;
       color: #facc15;
     }
     .badge.spinning {
       animation: spin 1.1s linear infinite;
     }
+    .badge.win {
+      background: rgba(52, 211, 153, 0.16);
+      border: 2.5px solid #34d399;
+      color: #34d399;
+      animation: none;
+    }
+    .badge.miss {
+      background: rgba(251, 191, 36, 0.16);
+      border: 2.5px solid #fbbf24;
+      color: #fbbf24;
+      animation: none;
+    }
     .badge.error {
       background: rgba(248, 113, 113, 0.16);
-      border-color: #f87171;
+      border: 2.5px solid #f87171;
       color: #f87171;
       animation: none;
     }
     @keyframes spin {
       from { transform: rotate(0deg); }
       to { transform: rotate(360deg); }
+    }
+    .pill {
+      display: none;
+      margin-bottom: 10px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      background: rgba(52, 211, 153, 0.16);
+      color: #34d399;
+      border: 1px solid rgba(52, 211, 153, 0.4);
+    }
+    .pill.visible {
+      display: inline-block;
     }
     h1 {
       font-size: 28px;
@@ -69,6 +98,7 @@
 <body>
   <div class="card">
     <div id="badge" class="badge spinning"></div>
+    <div id="pill" class="pill">Your Reward</div>
     <h1 id="title">Connecting…</h1>
     <p id="subtitle">Starting the Spinova wheel.</p>
   </div>
@@ -76,6 +106,7 @@
   <script>
     (async function () {
       const badge = document.getElementById("badge");
+      const pill = document.getElementById("pill");
       const title = document.getElementById("title");
       const subtitle = document.getElementById("subtitle");
 
@@ -95,6 +126,51 @@
         "https://firestore.googleapis.com/v1/projects/spinova-app-9482/databases/(default)/documents/qr_sessions/" +
         encodeURIComponent(token);
 
+      function showAward(label, isWin) {
+        badge.classList.remove("spinning");
+        if (isWin) {
+          badge.classList.add("win");
+          badge.textContent = "★";
+          pill.classList.add("visible");
+          title.textContent = label;
+          subtitle.textContent = "Congratulations! You won " + label + "!";
+        } else {
+          badge.classList.add("miss");
+          badge.textContent = "☺";
+          title.textContent = label;
+          subtitle.textContent = "Better luck next time! Thanks for playing.";
+        }
+      }
+
+      async function pollForAward() {
+        const startedAt = Date.now();
+        const maxWaitMs = 30000;
+
+        while (Date.now() - startedAt < maxWaitMs) {
+          await new Promise((resolve) => setTimeout(resolve, 650));
+          try {
+            const res = await fetch(docUrl);
+            if (!res.ok) continue;
+            const data = await res.json();
+            const fields = data && data.fields;
+            if (fields && fields.rewardLabel && typeof fields.rewardLabel.stringValue === "string") {
+              const label = fields.rewardLabel.stringValue;
+              const isWin = !(fields.rewardIsWin && fields.rewardIsWin.booleanValue === false);
+              showAward(label, isWin);
+              return;
+            }
+          } catch (_) {
+            // Ignore transient network drops while polling for the wheel stop.
+          }
+        }
+
+        badge.classList.remove("spinning");
+        badge.classList.add("error");
+        badge.textContent = "!";
+        title.textContent = "Timed Out";
+        subtitle.textContent = "Could not retrieve the wheel result. Check the main screen.";
+      }
+
       try {
         const res = await fetch(
           docUrl + "?updateMask.fieldPaths=scanned&updateMask.fieldPaths=scannedAt",
@@ -112,21 +188,16 @@
 
         if (res.ok) {
           title.textContent = "Wheel Spinning";
-          subtitle.textContent = "Check the main screen for your reward!";
+          subtitle.textContent = "Good luck! Waiting for your reward…";
+          await pollForAward();
           return;
         }
 
-        const check = await fetch(docUrl);
-        if (check.ok) {
-          const data = await check.json();
-          if (data && data.fields && data.fields.scanned && data.fields.scanned.booleanValue === true) {
-            title.textContent = "Wheel Spinning";
-            subtitle.textContent = "This QR code has already started the wheel.";
-            return;
-          }
-        }
-
-        throw new Error("HTTP " + res.status);
+        badge.textContent = "!";
+        badge.classList.remove("spinning");
+        badge.classList.add("error");
+        title.textContent = "Link Expired";
+        subtitle.textContent = "This QR code has already been scanned and disposed.";
       } catch (err) {
         badge.textContent = "!";
         badge.classList.remove("spinning");
