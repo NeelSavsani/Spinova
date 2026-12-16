@@ -44,11 +44,13 @@ class SpinningWheel extends StatefulWidget {
     super.key,
     required this.segments,
     this.segmentWeights,
+    this.canSpin = true,
     this.controller,
     this.soundPlayer,
     this.onSpinStart,
     this.onPegHit,
     this.onSpinEnd,
+    this.onSpinEndIndex,
     this.spinDuration = const Duration(milliseconds: 4200),
     this.size = 320,
     this.random,
@@ -59,6 +61,9 @@ class SpinningWheel extends StatefulWidget {
 
   /// Optional per-segment spin weights matching [segments.length].
   final List<int>? segmentWeights;
+
+  /// Whether spinning is currently allowed (false when spin quota is exhausted).
+  final bool canSpin;
 
   /// Optional controller to trigger spins programmatically.
   final SpinningWheelController? controller;
@@ -74,6 +79,9 @@ class SpinningWheel extends StatefulWidget {
 
   /// Called when the wheel settles with the winning [WheelSegment].
   final ValueChanged<WheelSegment>? onSpinEnd;
+
+  /// Called when the wheel settles with the winning segment index.
+  final ValueChanged<int>? onSpinEndIndex;
 
   /// Total duration of a single spin animation.
   final Duration spinDuration;
@@ -177,6 +185,7 @@ class _SpinningWheelState extends State<SpinningWheel>
         );
         final WheelSegment winningSegment = widget.segments[winningIndex];
         widget.soundPlayer?.playResult(isWin: winningSegment.isWin);
+        widget.onSpinEndIndex?.call(winningIndex);
         widget.onSpinEnd?.call(winningSegment);
       }
     });
@@ -225,7 +234,9 @@ class _SpinningWheelState extends State<SpinningWheel>
   }
 
   void _startSpin() {
-    if (_animationController.isAnimating || widget.segments.isEmpty) {
+    if (!widget.canSpin ||
+        _animationController.isAnimating ||
+        widget.segments.isEmpty) {
       return;
     }
 
@@ -327,7 +338,7 @@ class _SpinningWheelState extends State<SpinningWheel>
               color: Colors.transparent,
               shape: const CircleBorder(),
               child: InkWell(
-                onTap: isSpinning ? null : _startSpin,
+                onTap: (isSpinning || !widget.canSpin) ? null : _startSpin,
                 customBorder: const CircleBorder(),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
@@ -338,7 +349,7 @@ class _SpinningWheelState extends State<SpinningWheel>
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
-                      colors: isSpinning
+                      colors: (isSpinning || !widget.canSpin)
                           ? const [Color(0xFF475569), Color(0xFF1E293B)]
                           : const [Color(0xFFFFFFFF), Color(0xFFE2E8F0)],
                     ),
@@ -356,12 +367,12 @@ class _SpinningWheelState extends State<SpinningWheel>
                   ),
                   alignment: Alignment.center,
                   child: Text(
-                    isSpinning ? '...' : 'SPIN',
+                    isSpinning ? '...' : (widget.canSpin ? 'SPIN' : 'DONE'),
                     style: TextStyle(
                       fontSize: hubSize * 0.25,
                       fontWeight: FontWeight.w900,
                       letterSpacing: 1.2,
-                      color: isSpinning
+                      color: (isSpinning || !widget.canSpin)
                           ? const Color(0xFFCBD5E1)
                           : const Color(0xFF0F172A),
                     ),

@@ -366,19 +366,27 @@ void main() {
     testWidgets(
       'opens Winning chances from sidebar, shows menu button, validates 0..999 & sum == total',
       (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
         final _FakeQrSessionService fakeService = _FakeQrSessionService();
-        await tester.pumpWidget(SpinovaApp(qrSessionService: fakeService));
+        await tester.pumpWidget(
+          SpinovaApp(
+            qrSessionService: fakeService,
+            historyService: SpinHistoryService(),
+          ),
+        );
         await tester.pump();
 
         // Open sidebar drawer and tap Winning chances
         await tester.tap(find.byIcon(Icons.menu_rounded));
         await tester.pumpAndSettle();
         expect(find.text('Winning chances'), findsOneWidget);
+        expect(find.text('Spins: 0/60'), findsOneWidget);
 
         await tester.tap(find.text('Winning chances'));
         await tester.pumpAndSettle();
 
         expect(find.text('Total spins'), findsOneWidget);
+        expect(find.text('Spins: 0/60'), findsOneWidget);
         expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
         expect(find.byType(BackButton), findsNothing);
 
@@ -412,6 +420,7 @@ void main() {
         // Set valid total spins = 100 -> automatically distributes to 16,16,17,17,17,17
         await tester.enterText(totalFieldFinder, '100');
         await tester.pump();
+        expect(find.text('Spins: 0/100'), findsOneWidget);
         expect(
           find.text('Balanced: 100 / 100 spins allocated'),
           findsOneWidget,
@@ -623,7 +632,62 @@ void main() {
 
       await service.clearHistory();
       expect(await service.loadHistory(), isEmpty);
+
+      await service.saveCompletedSpins(29);
+      expect(await service.loadCompletedSpins(), 29);
     });
+
+    testWidgets(
+      'displays Spins: 29/60 in Total spins section and increments after spin',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          SpinHistoryService.completedSpinsKey: 29,
+        });
+        final _FakeQrSessionService fakeService = _FakeQrSessionService();
+        final SpinHistoryService historyService = SpinHistoryService();
+
+        await tester.pumpWidget(
+          SpinovaApp(
+            qrSessionService: fakeService,
+            historyService: historyService,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Check drawer shows 29/60 before spinning
+        await tester.tap(find.byIcon(Icons.menu_rounded));
+        await tester.pumpAndSettle();
+        expect(find.text('Spins: 29/60'), findsOneWidget);
+
+        await tester.tap(find.text('Winning chances'));
+        await tester.pumpAndSettle();
+        expect(find.text('Spins: 29/60'), findsOneWidget);
+        expect(find.text('Total spins'), findsOneWidget);
+
+        // Return to Spin Wheel, complete 1 spin -> becomes 30/60
+        await tester.tap(find.byIcon(Icons.menu_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Spin Wheel'));
+        await tester.pumpAndSettle();
+
+        fakeService.triggerScan();
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.menu_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Winning chances'));
+        await tester.pumpAndSettle();
+        expect(find.text('Spins: 30/60'), findsOneWidget);
+
+        // Reset completed spins count back to 0/60
+        await tester.tap(find.text('Reset'));
+        await tester.pump();
+        expect(find.text('Spins: 0/60'), findsOneWidget);
+
+        fakeService.dispose();
+      },
+    );
 
     testWidgets(
       'records completed spins in History page accessible from sidebar',
@@ -666,6 +730,73 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('No spin history yet'), findsOneWidget);
+
+        fakeService.dispose();
+      },
+    );
+
+    testWidgets(
+      'enforces finite per-reward quotas without replacement for 10 total spins',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final _FakeQrSessionService fakeService = _FakeQrSessionService();
+        final SpinHistoryService historyService = SpinHistoryService();
+
+        await tester.pumpWidget(
+          SpinovaApp(
+            qrSessionService: fakeService,
+            historyService: historyService,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Set Total spins = 10 -> [1, 1, 2, 2, 2, 2]
+        await tester.tap(find.byIcon(Icons.menu_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Winning chances'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey<String>('total_spins_field')),
+          '10',
+        );
+        await tester.pump();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        // Spin all 10 spins
+        for (int s = 0; s < 10; s++) {
+          await tester.tap(find.text('SPIN'));
+          await tester.pump();
+          await tester.pumpAndSettle();
+        }
+
+        // Pool is now exhausted: 10/10 completed, DONE shown, QR hidden
+        expect(find.text('All 10/10 spins completed'), findsOneWidget);
+        expect(find.text('DONE'), findsOneWidget);
+        expect(find.byType(QrCodeView), findsNothing);
+
+        // Check persisted history counts match exact quotas [1, 1, 2, 2, 2, 2]
+        final List<dynamic> recorded = await historyService.loadHistory();
+        expect(recorded.length, 10);
+        final Map<String, int> counts = <String, int>{};
+        for (final dynamic entry in recorded) {
+          final String label = (entry as dynamic).rewardLabel as String;
+          counts[label] = (counts[label] ?? 0) + 1;
+        }
+        expect(counts['10% off'], 1);
+        expect(counts['20% off'], 1);
+        expect(counts['30% off'], 2);
+        expect(counts['40% off'], 2);
+        expect(counts['50% off'], 2);
+        expect(counts['Better luck next time'], 2);
+
+        // Reset Spins restores 0/10 and regenerates QR
+        await tester.tap(find.text('Reset Spins'));
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('SPIN'), findsOneWidget);
+        expect(find.byType(QrCodeView), findsOneWidget);
 
         fakeService.dispose();
       },

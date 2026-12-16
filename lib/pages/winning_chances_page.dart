@@ -10,6 +10,9 @@ class WinningChancesPage extends StatefulWidget {
     super.key,
     required this.segments,
     required this.initialRewardSpins,
+    this.remainingRewardSpins,
+    this.completedSpins = 0,
+    this.onResetCompletedSpins,
     this.drawer,
     this.onSave,
   });
@@ -19,6 +22,15 @@ class WinningChancesPage extends StatefulWidget {
 
   /// Initial spin allocation per segment.
   final List<int> initialRewardSpins;
+
+  /// Optional remaining spins per segment in the active cycle.
+  final List<int>? remainingRewardSpins;
+
+  /// Number of spins completed so far.
+  final int completedSpins;
+
+  /// Optional callback invoked when the user resets the completed spin count.
+  final VoidCallback? onResetCompletedSpins;
 
   /// Optional navigation drawer shown via a menu button instead of a back button.
   final Widget? drawer;
@@ -37,11 +49,17 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   late final TextEditingController _totalSpinsController;
   late final List<TextEditingController> _rewardControllers;
+  late int _completedSpins;
+  late List<int>? _remainingSpins;
   String? _balanceError;
 
   @override
   void initState() {
     super.initState();
+    _completedSpins = widget.completedSpins < 0 ? 0 : widget.completedSpins;
+    _remainingSpins = widget.remainingRewardSpins != null
+        ? List<int>.of(widget.remainingRewardSpins!)
+        : null;
     final int initialTotal = widget.initialRewardSpins.fold<int>(
       0,
       (sum, value) => sum + value,
@@ -125,6 +143,14 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
         _rewardControllers[i].text = '${nextSpins[i]}';
       }
     });
+  }
+
+  void _resetCompletedSpins() {
+    setState(() {
+      _completedSpins = 0;
+      _remainingSpins = List<int>.of(_rewardSpins);
+    });
+    widget.onResetCompletedSpins?.call();
   }
 
   void _save() {
@@ -212,6 +238,12 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
                   children: [
                     _TotalSpinsCard(
                       controller: _totalSpinsController,
+                      completedSpins: _completedSpins,
+                      totalSpins: totalSpins,
+                      onResetCompleted:
+                          _completedSpins > 0 && widget.onResetCompletedSpins != null
+                              ? _resetCompletedSpins
+                              : null,
                       validator: _validateCount,
                       onChanged: _onTotalSpinsChanged,
                     ),
@@ -242,6 +274,10 @@ class _WinningChancesPageState extends State<WinningChancesPage> {
                           controller: _rewardControllers[i],
                           totalSpins: totalSpins,
                           currentSpins: _parseField(_rewardControllers[i]),
+                          remainingSpins:
+                              (_remainingSpins != null && i < _remainingSpins!.length)
+                                  ? _remainingSpins![i]
+                                  : null,
                           validator: _validateCount,
                           onChanged: (value) => _onRewardSpinsChanged(i, value),
                         ),
@@ -316,11 +352,17 @@ class _RangeIntTextInputFormatter extends TextInputFormatter {
 class _TotalSpinsCard extends StatelessWidget {
   const _TotalSpinsCard({
     required this.controller,
+    required this.completedSpins,
+    required this.totalSpins,
+    required this.onResetCompleted,
     required this.validator,
     required this.onChanged,
   });
 
   final TextEditingController controller;
+  final int completedSpins;
+  final int totalSpins;
+  final VoidCallback? onResetCompleted;
   final FormFieldValidator<String> validator;
   final ValueChanged<String> onChanged;
 
@@ -333,63 +375,104 @@ class _TotalSpinsCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Total spins',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF38BDF8).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: const Color(0xFF38BDF8).withValues(alpha: 0.4),
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  'Numbers only (0 to 999)',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.7),
-                    fontSize: 12.5,
+                child: Text(
+                  'Spins: $completedSpins/$totalSpins',
+                  style: const TextStyle(
+                    color: Color(0xFF38BDF8),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
-              ],
-            ),
+              ),
+              const Spacer(),
+              if (onResetCompleted != null)
+                TextButton.icon(
+                  onPressed: onResetCompleted,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('Reset'),
+                ),
+            ],
           ),
-          const SizedBox(width: 12),
-          SizedBox(
-            width: 112,
-            child: TextFormField(
-              key: const ValueKey<String>('total_spins_field'),
-              controller: controller,
-              textAlign: TextAlign.right,
-              keyboardType: TextInputType.number,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                const _RangeIntTextInputFormatter(max: 999),
-              ],
-              validator: validator,
-              onChanged: onChanged,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-              ),
-              decoration: InputDecoration(
-                isDense: true,
-                filled: true,
-                fillColor: Colors.black.withValues(alpha: 0.3),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Total spins',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Numbers only (0 to 999)',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.7),
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 112,
+                child: TextFormField(
+                  key: const ValueKey<String>('total_spins_field'),
+                  controller: controller,
+                  textAlign: TextAlign.right,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    const _RangeIntTextInputFormatter(max: 999),
+                  ],
+                  validator: validator,
+                  onChanged: onChanged,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: true,
+                    fillColor: Colors.black.withValues(alpha: 0.3),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -476,6 +559,7 @@ class _RewardSpinRowCard extends StatelessWidget {
     required this.controller,
     required this.totalSpins,
     required this.currentSpins,
+    required this.remainingSpins,
     required this.validator,
     required this.onChanged,
   });
@@ -485,6 +569,7 @@ class _RewardSpinRowCard extends StatelessWidget {
   final TextEditingController controller;
   final int totalSpins;
   final int currentSpins;
+  final int? remainingSpins;
   final FormFieldValidator<String> validator;
   final ValueChanged<String> onChanged;
 
@@ -493,6 +578,9 @@ class _RewardSpinRowCard extends StatelessWidget {
     final String chancePct = totalSpins > 0
         ? ((currentSpins / totalSpins) * 100).toStringAsFixed(1)
         : '0.0';
+    final String subtitle = remainingSpins != null
+        ? 'Reward ${index + 1} • Chance: $chancePct% • Left: $remainingSpins/$currentSpins'
+        : 'Reward ${index + 1} • Chance: $chancePct%';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -526,7 +614,7 @@ class _RewardSpinRowCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Reward ${index + 1} • Chance: $chancePct%',
+                  subtitle,
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.65),
                     fontSize: 12,

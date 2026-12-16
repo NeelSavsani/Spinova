@@ -104,7 +104,10 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
 
   List<WheelSegment> _segments = List<WheelSegment>.of(defaultWheelSegments);
   List<int> _rewardSpins = List<int>.filled(defaultWheelSegments.length, 10);
+  List<int> _remainingRewardSpins =
+      List<int>.filled(defaultWheelSegments.length, 10);
   List<SpinHistoryEntry> _history = <SpinHistoryEntry>[];
+  int _completedSpins = 0;
   WheelSegment? _lastResult;
   bool _isSpinning = false;
   bool _soundEnabled = true;
@@ -130,9 +133,31 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
 
   Future<void> _loadHistory() async {
     final List<SpinHistoryEntry> loaded = await _historyService.loadHistory();
-    if (!mounted || loaded.isEmpty) return;
+    final int completed = await _historyService.loadCompletedSpins();
+    final List<int>? savedQuotas = await _historyService.loadRewardSpins();
+    final List<int>? savedRemaining =
+        await _historyService.loadRemainingSpins();
+    if (!mounted) return;
     setState(() {
-      _history = <SpinHistoryEntry>[..._history, ...loaded];
+      if (loaded.isNotEmpty) {
+        _history = <SpinHistoryEntry>[..._history, ...loaded];
+      }
+      if (savedQuotas != null && savedQuotas.length == _segments.length) {
+        _rewardSpins = savedQuotas;
+      }
+      if (savedRemaining != null &&
+          savedRemaining.length == _segments.length) {
+        _remainingRewardSpins = savedRemaining;
+      } else {
+        _remainingRewardSpins = List<int>.of(_rewardSpins);
+      }
+      if (completed > _completedSpins) {
+        _completedSpins = completed;
+      }
+      if (!_hasRemainingSpins) {
+        _qrSession = null;
+        _qrLoading = false;
+      }
     });
   }
 
@@ -157,10 +182,12 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     final StreamSubscription<bool>? prevSub = _scanSubscription;
     _scanSubscription = null;
     if (prevSub != null) {
-      await prevSub.cancel();
+      unawaited(prevSub.cancel());
     }
     _qrRegenTimer?.cancel();
+    _qrRegenTimer = null;
     _qrCountdownTimer?.cancel();
+    _qrCountdownTimer = null;
 
     final String? oldScannedToken = _activeScannedToken;
     _activeScannedToken = null;
@@ -169,6 +196,17 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     }
 
     if (!mounted) return;
+    if (!_hasRemainingSpins) {
+      setState(() {
+        _qrLoading = false;
+        _qrError = null;
+        _qrSession = null;
+        _pendingRegenAfterSpin = false;
+        _regenSecondsRemaining = 0;
+      });
+      return;
+    }
+
     setState(() {
       _qrLoading = true;
       _qrError = null;
@@ -256,7 +294,8 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     });
   }
 
-  void _handleSpinEnd(WheelSegment segment) {
+  void _handleSpinEndAtIndex(int winningIndex) {
+    final WheelSegment segment = _segments[winningIndex];
     final bool shouldRegenerate = _pendingRegenAfterSpin;
     final String? scannedToken = _activeScannedToken;
     final DateTime now = DateTime.now();
@@ -269,14 +308,37 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
       timestamp: now,
     );
 
+    final List<int> nextRemaining = List<int>.of(_remainingRewardSpins);
+    if (winningIndex >= 0 &&
+        winningIndex < nextRemaining.length &&
+        nextRemaining[winningIndex] > 0) {
+      nextRemaining[winningIndex]--;
+    }
+    final bool stillHasSpins =
+        nextRemaining.fold<int>(0, (sum, value) => sum + value) > 0;
+
+    if (!stillHasSpins) {
+      unawaited(_scanSubscription?.cancel());
+      _scanSubscription = null;
+    }
+
     setState(() {
       _isSpinning = false;
       _lastResult = segment;
       _pendingRegenAfterSpin = false;
       _pendingTriggerSource = 'Manual Spin';
+      _completedSpins++;
+      _remainingRewardSpins = nextRemaining;
       _history = <SpinHistoryEntry>[entry, ..._history];
+      if (!stillHasSpins) {
+        _qrSession = null;
+        _qrLoading = false;
+        _regenSecondsRemaining = 0;
+      }
     });
     unawaited(_historyService.saveHistory(_history));
+    unawaited(_historyService.saveCompletedSpins(_completedSpins));
+    unawaited(_historyService.saveRemainingSpins(_remainingRewardSpins));
 
     if (scannedToken != null) {
       unawaited(
@@ -287,7 +349,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
         ),
       );
     }
-    if (shouldRegenerate) {
+    if (shouldRegenerate && stillHasSpins) {
       _startQrRegenCountdown();
     }
   }
@@ -297,6 +359,20 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
       _history = <SpinHistoryEntry>[];
     });
     unawaited(_historyService.clearHistory());
+  }
+
+  void _resetCompletedSpins() {
+    final bool needNewQr =
+        _qrSession == null && !_qrLoading && _qrRegenTimer == null;
+    setState(() {
+      _completedSpins = 0;
+      _remainingRewardSpins = List<int>.of(_rewardSpins);
+    });
+    unawaited(_historyService.saveCompletedSpins(0));
+    unawaited(_historyService.saveRemainingSpins(_remainingRewardSpins));
+    if (needNewQr && _hasRemainingSpins) {
+      unawaited(_createQrSession());
+    }
   }
 
   void _selectSection(_HomeSection section) {
@@ -311,6 +387,11 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
       _segments = updated;
       if (_rewardSpins.length != updated.length) {
         _rewardSpins = List<int>.filled(updated.length, 10);
+        _remainingRewardSpins = List<int>.filled(updated.length, 10);
+        _completedSpins = 0;
+        unawaited(_historyService.saveRewardSpins(_rewardSpins));
+        unawaited(_historyService.saveRemainingSpins(_remainingRewardSpins));
+        unawaited(_historyService.saveCompletedSpins(0));
       }
       _lastResult = null;
       _currentSection = _HomeSection.spinWheel;
@@ -318,16 +399,52 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
   }
 
   void _handleWinningChancesSave(List<int> updatedSpins) {
+    final bool quotasChanged = !_listsEqual(_rewardSpins, updatedSpins);
+    final bool shouldResetPool = quotasChanged || !_hasRemainingSpins;
+    final bool needNewQr =
+        _qrSession == null && !_qrLoading && _qrRegenTimer == null;
+
     setState(() {
       _rewardSpins = updatedSpins;
+      if (shouldResetPool) {
+        _remainingRewardSpins = List<int>.of(updatedSpins);
+        _completedSpins = 0;
+      }
       _currentSection = _HomeSection.spinWheel;
     });
+
+    unawaited(_historyService.saveRewardSpins(_rewardSpins));
+    if (shouldResetPool) {
+      unawaited(_historyService.saveRemainingSpins(_remainingRewardSpins));
+      unawaited(_historyService.saveCompletedSpins(0));
+    }
+    if (needNewQr && _hasRemainingSpins) {
+      unawaited(_createQrSession());
+    }
   }
+
+  bool _listsEqual(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  int get _totalConfiguredSpins =>
+      _rewardSpins.fold<int>(0, (sum, value) => sum + value);
+
+  int get _remainingTotal =>
+      _remainingRewardSpins.fold<int>(0, (sum, value) => sum + value);
+
+  bool get _hasRemainingSpins => _remainingTotal > 0;
 
   Widget _buildDrawer() {
     return _HomeDrawer(
       currentSection: _currentSection,
       segmentCount: _segments.length,
+      completedSpins: _completedSpins,
+      totalConfiguredSpins: _totalConfiguredSpins,
       historyCount: _history.length,
       isSpinning: _isSpinning,
       onSelectSection: _selectSection,
@@ -347,9 +464,19 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
         );
       case _HomeSection.winningChances:
         page = WinningChancesPage(
-          key: ValueKey<int>(Object.hash(_segments.length, _rewardSpins.hashCode)),
+          key: ValueKey<int>(
+            Object.hash(
+              _segments.length,
+              _rewardSpins.hashCode,
+              _remainingRewardSpins.hashCode,
+              _completedSpins,
+            ),
+          ),
           segments: _segments,
           initialRewardSpins: _rewardSpins,
+          remainingRewardSpins: _remainingRewardSpins,
+          completedSpins: _completedSpins,
+          onResetCompletedSpins: _resetCompletedSpins,
           drawer: _buildDrawer(),
           onSave: _handleWinningChancesSave,
         );
@@ -418,12 +545,13 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                           const SizedBox(height: 16),
                           SpinningWheel(
                             segments: _segments,
-                            segmentWeights: _rewardSpins,
+                            segmentWeights: _remainingRewardSpins,
+                            canSpin: _hasRemainingSpins,
                             controller: _wheelController,
                             soundPlayer: _soundPlayer,
                             size: wheelSize,
                             onSpinStart: _handleSpinStart,
-                            onSpinEnd: _handleSpinEnd,
+                            onSpinEndIndex: _handleSpinEndAtIndex,
                           ),
                           const SizedBox(height: 16),
                           _ResultBanner(
@@ -435,10 +563,14 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
                             session: _qrSession,
                             isLoading: _qrLoading,
                             isSpinning: _isSpinning,
+                            hasRemainingSpins: _hasRemainingSpins,
+                            completedSpins: _completedSpins,
+                            totalConfiguredSpins: _totalConfiguredSpins,
                             errorMessage: _qrError,
                             regenSecondsRemaining: _regenSecondsRemaining,
                             qrSize: qrSize,
                             onRetry: _createQrSession,
+                            onResetSpins: _resetCompletedSpins,
                           ),
                         ],
                       ),
@@ -504,19 +636,27 @@ class _QrSpinSection extends StatelessWidget {
     required this.session,
     required this.isLoading,
     required this.isSpinning,
+    required this.hasRemainingSpins,
+    required this.completedSpins,
+    required this.totalConfiguredSpins,
     required this.errorMessage,
     required this.regenSecondsRemaining,
     required this.qrSize,
     required this.onRetry,
+    required this.onResetSpins,
   });
 
   final QrSession? session;
   final bool isLoading;
   final bool isSpinning;
+  final bool hasRemainingSpins;
+  final int completedSpins;
+  final int totalConfiguredSpins;
   final String? errorMessage;
   final int regenSecondsRemaining;
   final double qrSize;
   final VoidCallback onRetry;
+  final VoidCallback onResetSpins;
 
   @override
   Widget build(BuildContext context) {
@@ -574,6 +714,37 @@ class _QrSpinSection extends StatelessWidget {
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: const Text('Retry QR'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (!hasRemainingSpins && !isSpinning) {
+      return SizedBox(
+        height: qrSize,
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'All $completedSpins/$totalConfiguredSpins spins completed',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: onResetSpins,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFFACC15),
+                  foregroundColor: const Color(0xFF0F172A),
+                ),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Reset Spins'),
               ),
             ],
           ),
@@ -684,6 +855,8 @@ class _HomeDrawer extends StatelessWidget {
   const _HomeDrawer({
     required this.currentSection,
     required this.segmentCount,
+    required this.completedSpins,
+    required this.totalConfiguredSpins,
     required this.historyCount,
     required this.isSpinning,
     required this.onSelectSection,
@@ -691,6 +864,8 @@ class _HomeDrawer extends StatelessWidget {
 
   final _HomeSection currentSection;
   final int segmentCount;
+  final int completedSpins;
+  final int totalConfiguredSpins;
   final int historyCount;
   final bool isSpinning;
   final ValueChanged<_HomeSection> onSelectSection;
@@ -775,7 +950,7 @@ class _HomeDrawer extends StatelessWidget {
               subtitle: Text(
                 isSpinning
                     ? 'Wait for current spin to finish'
-                    : 'Configure total & per-reward spins',
+                    : 'Spins: $completedSpins/$totalConfiguredSpins',
               ),
               selected: currentSection == _HomeSection.winningChances,
               enabled: !isSpinning,
