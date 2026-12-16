@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
+import 'models/spin_history_entry.dart';
 import 'models/wheel_segment.dart';
 import 'pages/admin_settings_page.dart';
+import 'pages/history_page.dart';
 import 'pages/winning_chances_page.dart';
 import 'services/qr_session_service.dart';
+import 'services/spin_history_service.dart';
 import 'services/wheel_sound_player.dart';
 import 'widgets/qr_code_view.dart';
 import 'widgets/spinning_wheel.dart';
@@ -19,10 +22,14 @@ class SpinovaApp extends StatelessWidget {
   const SpinovaApp({
     super.key,
     this.qrSessionService,
+    this.historyService,
   });
 
   /// Optional QR session service override for testing.
   final QrSessionService? qrSessionService;
+
+  /// Optional spin history persistence service override for testing.
+  final SpinHistoryService? historyService;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +43,10 @@ class SpinovaApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: SpinWheelPage(qrSessionService: qrSessionService),
+      home: SpinWheelPage(
+        qrSessionService: qrSessionService,
+        historyService: historyService,
+      ),
     );
   }
 }
@@ -48,16 +58,20 @@ class SpinWheelPage extends StatefulWidget {
   const SpinWheelPage({
     super.key,
     this.qrSessionService,
+    this.historyService,
   });
 
   /// Optional QR session service override for testing.
   final QrSessionService? qrSessionService;
 
+  /// Optional spin history persistence service override for testing.
+  final SpinHistoryService? historyService;
+
   @override
   State<SpinWheelPage> createState() => _SpinWheelPageState();
 }
 
-enum _HomeSection { spinWheel, adminSettings, winningChances }
+enum _HomeSection { spinWheel, adminSettings, winningChances, history }
 
 class _SpinWheelPageState extends State<SpinWheelPage> {
   static const Duration _qrRegenDelay = Duration(seconds: 10);
@@ -67,6 +81,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
 
   late final QrSessionService _qrService;
   late final bool _ownsQrService;
+  late final SpinHistoryService _historyService;
 
   StreamSubscription<bool>? _scanSubscription;
   Timer? _qrRegenTimer;
@@ -74,10 +89,12 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
 
   List<WheelSegment> _segments = List<WheelSegment>.of(defaultWheelSegments);
   List<int> _rewardSpins = List<int>.filled(defaultWheelSegments.length, 10);
+  List<SpinHistoryEntry> _history = <SpinHistoryEntry>[];
   WheelSegment? _lastResult;
   bool _isSpinning = false;
   bool _soundEnabled = true;
   _HomeSection _currentSection = _HomeSection.spinWheel;
+  String _pendingTriggerSource = 'Manual Spin';
 
   QrSession? _qrSession;
   bool _qrLoading = true;
@@ -91,7 +108,17 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     super.initState();
     _ownsQrService = widget.qrSessionService == null;
     _qrService = widget.qrSessionService ?? QrSessionService();
+    _historyService = widget.historyService ?? SpinHistoryService();
+    _loadHistory();
     _createQrSession();
+  }
+
+  Future<void> _loadHistory() async {
+    final List<SpinHistoryEntry> loaded = await _historyService.loadHistory();
+    if (!mounted || loaded.isEmpty) return;
+    setState(() {
+      _history = <SpinHistoryEntry>[..._history, ...loaded];
+    });
   }
 
   @override
@@ -168,6 +195,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
       _qrError = null;
       _activeScannedToken = scannedToken;
       _pendingRegenAfterSpin = true;
+      _pendingTriggerSource = 'QR Scan';
       _regenSecondsRemaining = 0;
     });
 
@@ -216,11 +244,25 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
   void _handleSpinEnd(WheelSegment segment) {
     final bool shouldRegenerate = _pendingRegenAfterSpin;
     final String? scannedToken = _activeScannedToken;
+    final DateTime now = DateTime.now();
+    final SpinHistoryEntry entry = SpinHistoryEntry(
+      id: '${now.microsecondsSinceEpoch}',
+      rewardLabel: segment.label,
+      color: segment.color,
+      isWin: segment.isWin,
+      triggerSource: _pendingTriggerSource,
+      timestamp: now,
+    );
+
     setState(() {
       _isSpinning = false;
       _lastResult = segment;
       _pendingRegenAfterSpin = false;
+      _pendingTriggerSource = 'Manual Spin';
+      _history = <SpinHistoryEntry>[entry, ..._history];
     });
+    unawaited(_historyService.saveHistory(_history));
+
     if (scannedToken != null) {
       unawaited(
         _qrService.completeSession(
@@ -233,6 +275,13 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     if (shouldRegenerate) {
       _startQrRegenCountdown();
     }
+  }
+
+  void _clearHistory() {
+    setState(() {
+      _history = <SpinHistoryEntry>[];
+    });
+    unawaited(_historyService.clearHistory());
   }
 
   void _selectSection(_HomeSection section) {
@@ -264,6 +313,7 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
     return _HomeDrawer(
       currentSection: _currentSection,
       segmentCount: _segments.length,
+      historyCount: _history.length,
       isSpinning: _isSpinning,
       onSelectSection: _selectSection,
     );
@@ -287,6 +337,12 @@ class _SpinWheelPageState extends State<SpinWheelPage> {
           initialRewardSpins: _rewardSpins,
           drawer: _buildDrawer(),
           onSave: _handleWinningChancesSave,
+        );
+      case _HomeSection.history:
+        page = HistoryPage(
+          entries: _history,
+          drawer: _buildDrawer(),
+          onClearHistory: _clearHistory,
         );
       case _HomeSection.spinWheel:
         page = Scaffold(
@@ -613,12 +669,14 @@ class _HomeDrawer extends StatelessWidget {
   const _HomeDrawer({
     required this.currentSection,
     required this.segmentCount,
+    required this.historyCount,
     required this.isSpinning,
     required this.onSelectSection,
   });
 
   final _HomeSection currentSection;
   final int segmentCount;
+  final int historyCount;
   final bool isSpinning;
   final ValueChanged<_HomeSection> onSelectSection;
 
@@ -709,6 +767,21 @@ class _HomeDrawer extends StatelessWidget {
               onTap: () {
                 Navigator.of(context).pop();
                 onSelectSection(_HomeSection.winningChances);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.history_rounded),
+              title: const Text('History'),
+              subtitle: Text(
+                isSpinning
+                    ? 'Wait for current spin to finish'
+                    : '$historyCount recorded ${historyCount == 1 ? 'spin' : 'spins'}',
+              ),
+              selected: currentSection == _HomeSection.history,
+              enabled: !isSpinning,
+              onTap: () {
+                Navigator.of(context).pop();
+                onSelectSection(_HomeSection.history);
               },
             ),
           ],

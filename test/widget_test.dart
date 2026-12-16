@@ -7,11 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:spinova/main.dart';
+import 'package:spinova/models/spin_history_entry.dart';
 import 'package:spinova/models/wheel_segment.dart';
 import 'package:spinova/pages/winning_chances_page.dart';
 import 'package:spinova/services/qr_session_service.dart';
+import 'package:spinova/services/spin_history_service.dart';
 import 'package:spinova/services/wav_synthesizer.dart';
 import 'package:spinova/services/wheel_sound_player.dart';
 import 'package:spinova/widgets/qr_code_view.dart';
@@ -591,6 +594,78 @@ void main() {
           tester.widget<QrCodeView>(find.byType(QrCodeView)).data,
           'https://spinova-app-9482.web.app/scan?token=test_token_2',
         );
+
+        fakeService.dispose();
+      },
+    );
+
+    test('SpinHistoryService persists, loads, and clears spin entries', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final SpinHistoryService service = SpinHistoryService();
+
+      expect(await service.loadHistory(), isEmpty);
+
+      final SpinHistoryEntry entry = SpinHistoryEntry(
+        id: '1',
+        rewardLabel: '30% off',
+        color: const Color(0xFF10B981),
+        isWin: true,
+        triggerSource: 'QR Scan',
+        timestamp: DateTime(2026, 12, 16, 17, 15),
+      );
+      await service.saveHistory(<SpinHistoryEntry>[entry]);
+
+      final List<SpinHistoryEntry> loaded = await service.loadHistory();
+      expect(loaded.length, 1);
+      expect(loaded.first.rewardLabel, '30% off');
+      expect(loaded.first.isWin, isTrue);
+      expect(loaded.first.triggerSource, 'QR Scan');
+
+      await service.clearHistory();
+      expect(await service.loadHistory(), isEmpty);
+    });
+
+    testWidgets(
+      'records completed spins in History page accessible from sidebar',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final _FakeQrSessionService fakeService = _FakeQrSessionService();
+        final SpinHistoryService historyService = SpinHistoryService();
+
+        await tester.pumpWidget(
+          SpinovaApp(
+            qrSessionService: fakeService,
+            historyService: historyService,
+          ),
+        );
+        await tester.pump();
+
+        // Trigger a QR scan spin and wait for it to finish
+        fakeService.triggerScan();
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        // Open sidebar drawer -> History
+        await tester.tap(find.byIcon(Icons.menu_rounded));
+        await tester.pumpAndSettle();
+        expect(find.text('History'), findsOneWidget);
+
+        await tester.tap(find.text('History'));
+        await tester.pumpAndSettle();
+
+        // Verify menu bar button (no back button) and recorded entry
+        expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
+        expect(find.byType(BackButton), findsNothing);
+        expect(find.text('Total Spins'), findsOneWidget);
+        expect(find.textContaining('QR Scan'), findsOneWidget);
+
+        // Clear history via confirmation dialog
+        await tester.tap(find.byIcon(Icons.delete_sweep_rounded));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Clear'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('No spin history yet'), findsOneWidget);
 
         fakeService.dispose();
       },
