@@ -10,6 +10,7 @@ import 'pages/winning_chances_page.dart';
 import 'services/qr_session_service.dart';
 import 'services/spin_history_service.dart';
 import 'services/wheel_sound_player.dart';
+import 'utils/debug_route_observer.dart';
 import 'widgets/qr_code_view.dart';
 import 'widgets/spinning_wheel.dart';
 
@@ -23,7 +24,11 @@ class SpinovaApp extends StatelessWidget {
     super.key,
     this.qrSessionService,
     this.historyService,
+    this.routeObserver,
+    this.routes,
   });
+
+  static final DebugRouteObserver _defaultRouteObserver = DebugRouteObserver();
 
   /// Optional QR session service override for testing.
   final QrSessionService? qrSessionService;
@@ -31,11 +36,21 @@ class SpinovaApp extends StatelessWidget {
   /// Optional spin history persistence service override for testing.
   final SpinHistoryService? historyService;
 
+  /// Optional route observer override (primarily for tests).
+  final DebugRouteObserver? routeObserver;
+
+  /// Optional named routes registered centrally alongside [home].
+  final Map<String, WidgetBuilder>? routes;
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Spinova',
       debugShowCheckedModeBanner: false,
+      navigatorObservers: <NavigatorObserver>[
+        routeObserver ?? _defaultRouteObserver,
+      ],
+      routes: routes ?? const <String, WidgetBuilder>{},
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF4F46E5),

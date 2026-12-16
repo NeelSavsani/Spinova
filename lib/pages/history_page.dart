@@ -45,6 +45,7 @@ class _HistoryPageState extends State<HistoryPage> {
   Future<void> _confirmClear() async {
     final bool? confirmed = await showDialog<bool>(
       context: context,
+      routeSettings: const RouteSettings(name: '/dialog/clear-history'),
       builder: (dialogContext) => AlertDialog(
         backgroundColor: const Color(0xFF1E293B),
         title: const Text(

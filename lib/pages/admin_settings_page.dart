@@ -111,8 +111,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
 
   void _saveSettings() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    final List<WheelSegment> result =
-        List<WheelSegment>.unmodifiable(_buildSegments());
+    final List<WheelSegment> result = List<WheelSegment>.unmodifiable(
+      _buildSegments(),
+    );
     if (widget.onSave != null) {
       widget.onSave!(result);
     } else {
@@ -167,8 +168,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                       pieceCount: _pieces.length,
                       minPieces: minPieces,
                       maxPieces: maxPieces,
-                      onIncrement:
-                          _pieces.length < maxPieces ? _addPiece : null,
+                      onIncrement: _pieces.length < maxPieces
+                          ? _addPiece
+                          : null,
                       onDecrement: _pieces.length > minPieces
                           ? () => _removePiece(_pieces.length - 1)
                           : null,
@@ -186,8 +188,9 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                           ),
                         ),
                         TextButton.icon(
-                          onPressed:
-                              _pieces.length < maxPieces ? _addPiece : null,
+                          onPressed: _pieces.length < maxPieces
+                              ? _addPiece
+                              : null,
                           icon: const Icon(Icons.add_circle_outline_rounded),
                           label: const Text('Add Piece'),
                         ),
@@ -227,9 +230,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                 decoration: BoxDecoration(
                   color: const Color(0xFF020617).withValues(alpha: 0.7),
                   border: Border(
-                    top: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.1),
-                    ),
+                    top: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
                   ),
                 ),
                 child: FilledButton.icon(
@@ -422,10 +423,7 @@ class _PieceEditorCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Switch.adaptive(
-                value: piece.isWin,
-                onChanged: onWinChanged,
-              ),
+              Switch.adaptive(value: piece.isWin, onChanged: onWinChanged),
               IconButton(
                 tooltip: canDelete
                     ? 'Remove piece ${index + 1}'
